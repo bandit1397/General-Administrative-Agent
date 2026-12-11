@@ -1,6 +1,6 @@
 # 이민행정사 AI 사무실 — 설계 문서 (ARCHITECTURE)
 
-> 상태: 설계 단계 (구현 전) · 작성일 2026-12-11
+> 상태: **0단계(업무 엔진) 구현 완료** · 작성일 2026-12-11 · 구현 현황은 [README](../README.md) 참고
 > 구조도(브라우저용): [`docs/architecture.html`](architecture.html)
 
 ## 0. 결론

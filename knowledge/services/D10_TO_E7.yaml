@@ -1,0 +1,59 @@
+# 업무 규칙 카드: 구직(D-10) → 특정활동(E-7) 체류자격 변경
+# ⚠ 0단계 샘플: 금액은 가상. 임금 기준처럼 해마다 바뀌는 값은 value: null 로 두었고,
+#   null 기준은 항상 "확인 필요"로 표시됩니다. 행정사가 최신 값을 넣어 주세요.
+code: D10_TO_E7
+name_ko: 구직(D-10)에서 특정활동(E-7)으로 체류자격 변경
+name_en: Change of status from D-10 to E-7
+verified: false
+last_reviewed: null
+
+fee:
+  service_fee: 800000
+  vat_rate: 0.1
+  gov_fee_note: 정부 수수료는 하이코리아 또는 1345에서 별도 확인
+
+scope:
+  - 직종·학력·경력 요건 사전 검토
+  - 고용업체 요건 확인 안내
+  - 고용사유서 등 서류 작성 지원
+  - 허용된 범위 내 신청 대행
+
+required_inputs:
+  - { field: visa, label: 현재 체류자격, type: str }
+  - { field: has_job_offer, label: 채용 확정(고용계약) 여부, type: bool }
+  - { field: occupation_code, label: E-7 직종 코드, type: str }
+  - { field: degree, label: 최종 학력, type: str }
+  - { field: annual_salary, label: 계약 연봉(원), type: int }
+
+checks:
+  - field: visa
+    op: prefix
+    value: D-10
+    label: 구직(D-10) 체류자격 보유
+  - field: has_job_offer
+    op: "=="
+    value: true
+    label: 고용계약 체결
+  - field: occupation_code
+    op: review
+    label: E-7 허용 직종 해당 여부 (행정사 확인)
+  - field: annual_salary
+    op: ">="
+    value: null
+    label: 임금 요건 (연도별 기준 확인 필요)
+
+documents:
+  - 여권
+  - 외국인등록증
+  - 고용계약서
+  - 학위증명서
+  - 경력증명서
+  - 고용업체 사업자등록증
+  - 고용사유서
+
+escalate_if:
+  - { field: has_overstay_history, label: 불법체류 이력 }
+  - { field: has_immigration_violation, label: 출입국관리법 위반 처분 이력 }
+
+sources:
+  - 체류자격별 안내매뉴얼 (특정활동 E-7) — 시행일 기재 필요

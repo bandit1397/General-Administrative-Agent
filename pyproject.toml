@@ -1,0 +1,13 @@
+[project]
+name = "general-administrative-agent"
+version = "0.0.1"
+description = "이민행정사 사무실용 단일 AI Agent 업무 시스템"
+requires-python = ">=3.11"
+dependencies = ["pyyaml>=6", "cryptography>=42"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

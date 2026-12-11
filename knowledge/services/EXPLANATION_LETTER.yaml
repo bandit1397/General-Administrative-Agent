@@ -1,0 +1,33 @@
+# 업무 규칙 카드: 사유서·소명서 작성
+# 사안마다 판단이 달라 자동 요건 검토가 없습니다. 항상 행정사 검토로 넘어갑니다.
+code: EXPLANATION_LETTER
+name_ko: 사유서·소명서 작성
+name_en: Letter of explanation
+verified: false
+last_reviewed: null
+
+fee:
+  service_fee: 150000
+  vat_rate: 0.1
+  gov_fee_note: 사유서 작성 자체에는 정부 수수료가 없으며, 함께 하는 신청이 있으면 별도 확인
+
+scope:
+  - 사실관계 정리
+  - 사유서·소명서 초안 작성
+  - 증빙자료 목록 안내
+
+required_inputs:
+  - { field: visa, label: 현재 체류자격, type: str }
+  - { field: issue_summary, label: 소명할 사안 요약, type: str }
+
+checks: []
+
+documents:
+  - 여권
+  - 외국인등록증
+  - 사안 관련 증빙자료
+
+escalate_if:
+  - { field: always, label: 사안별 행정사 판단 필요 }
+
+sources: []

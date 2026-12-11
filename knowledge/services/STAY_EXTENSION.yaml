@@ -1,0 +1,47 @@
+# 업무 규칙 카드: 체류기간 연장허가 (일반)
+# ⚠ 0단계 샘플: 금액은 가상, 기준은 행정사 확인 전(verified: false).
+code: STAY_EXTENSION
+name_ko: 체류기간 연장허가
+name_en: Extension of sojourn period
+verified: false
+last_reviewed: null
+
+fee:
+  service_fee: 200000
+  vat_rate: 0.1
+  gov_fee_note: 정부 수수료는 체류자격별로 다르므로 하이코리아 또는 1345에서 별도 확인
+
+scope:
+  - 연장 가능 여부 사전 검토
+  - 필요 서류 안내
+  - 신청서 작성
+  - 허용된 범위 내 신청 대행
+
+required_inputs:
+  - { field: visa, label: 현재 체류자격, type: str }
+  - { field: expiry_date, label: 체류 만료일, type: date }
+  - { field: purpose_continues, label: 체류 목적(학업·취업 등) 계속 여부, type: bool }
+
+checks:
+  - field: purpose_continues
+    op: "=="
+    value: true
+    label: 현재 체류 목적이 계속됨
+  - field: days_to_expiry
+    op: ">="
+    value: 0
+    label: 체류기간이 아직 만료되지 않음
+
+documents:
+  - 여권
+  - 외국인등록증
+  - 체류지 입증서류
+  - 체류 목적 입증서류 (재학증명서, 재직증명서 등)
+
+escalate_if:
+  - { field: has_overstay_history, label: 불법체류 이력 }
+  - { field: has_immigration_violation, label: 출입국관리법 위반 처분 이력 }
+  - { field: has_criminal_record, label: 국내외 범죄 경력 }
+
+sources:
+  - 체류자격별 안내매뉴얼 — 시행일 기재 필요

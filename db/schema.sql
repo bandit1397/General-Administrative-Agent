@@ -1,0 +1,139 @@
+-- 이민행정사 AI 사무실 업무관리 DB (0단계)
+-- 금액은 원 단위 정수, 시각은 ISO 8601 문자열(로컬 시각)로 저장합니다.
+
+PRAGMA foreign_keys = ON;
+
+-- 고객. 여권번호·외국인등록번호는 암호문만 저장합니다(security/crypto.py).
+CREATE TABLE IF NOT EXISTS clients (
+    id                INTEGER PRIMARY KEY,
+    name              TEXT NOT NULL,
+    nationality       TEXT,
+    language          TEXT NOT NULL DEFAULT 'ko',
+    phone             TEXT,
+    passport_no_enc   TEXT,
+    alien_reg_no_enc  TEXT,
+    consent_at        TEXT,              -- 개인정보 수집·이용 동의 시각
+    created_at        TEXT NOT NULL
+);
+
+-- 상담 기록 (대화 원문과 AI가 추출한 구조화 정보)
+CREATE TABLE IF NOT EXISTS consultations (
+    id            INTEGER PRIMARY KEY,
+    case_id       INTEGER NOT NULL REFERENCES cases(id),
+    speaker       TEXT NOT NULL CHECK (speaker IN ('client', 'ai', 'admin')),
+    message       TEXT NOT NULL,
+    extracted     TEXT,                  -- JSON
+    created_at    TEXT NOT NULL
+);
+
+-- 사건. 문의 단계부터 하나의 행으로 관리하고, 입금 확인 시 사건번호를 붙입니다.
+CREATE TABLE IF NOT EXISTS cases (
+    id            INTEGER PRIMARY KEY,
+    request_no    TEXT NOT NULL UNIQUE,  -- REQ-2026-001
+    case_no       TEXT UNIQUE,           -- IM-2026-001 (입금확인 후)
+    client_id     INTEGER NOT NULL REFERENCES clients(id),
+    service_code  TEXT NOT NULL,
+    state         TEXT NOT NULL,
+    intake        TEXT,                  -- JSON: 상담에서 모은 입력값
+    receipt_no    TEXT,                  -- 출입국 접수번호 (행정사 입력)
+    result        TEXT,                  -- 허가 결과 (행정사 입력)
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+
+-- 상태 변경 이력: 누가, 언제, 어디서 어디로
+CREATE TABLE IF NOT EXISTS case_events (
+    id          INTEGER PRIMARY KEY,
+    case_id     INTEGER NOT NULL REFERENCES cases(id),
+    from_state  TEXT,
+    to_state    TEXT NOT NULL,
+    actor_role  TEXT NOT NULL,
+    actor_id    TEXT,
+    note        TEXT,
+    created_at  TEXT NOT NULL
+);
+
+-- 행정사 승인 요청
+CREATE TABLE IF NOT EXISTS approvals (
+    id            INTEGER PRIMARY KEY,
+    case_id       INTEGER NOT NULL REFERENCES cases(id),
+    summary       TEXT NOT NULL,
+    eligibility   TEXT,                  -- JSON: check_eligibility 결과
+    status        TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending', 'approved', 'rejected', 'revise')),
+    decided_by    TEXT,
+    decision_note TEXT,
+    requested_at  TEXT NOT NULL,
+    decided_at    TEXT
+);
+
+-- 견적. 정부 수수료와 대행 보수를 분리해 저장합니다.
+CREATE TABLE IF NOT EXISTS quotations (
+    id            INTEGER PRIMARY KEY,
+    case_id       INTEGER NOT NULL REFERENCES cases(id),
+    service_fee   INTEGER NOT NULL,
+    vat           INTEGER NOT NULL,
+    total         INTEGER NOT NULL,
+    gov_fee_note  TEXT NOT NULL,
+    scope         TEXT,                  -- JSON 목록
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS contracts (
+    id            INTEGER PRIMARY KEY,
+    case_id       INTEGER NOT NULL REFERENCES cases(id),
+    quotation_id  INTEGER NOT NULL REFERENCES quotations(id),
+    body          TEXT NOT NULL,
+    signed_at     TEXT,
+    created_at    TEXT NOT NULL
+);
+
+-- 결제. confirmed_by가 있어야 확인된 입금입니다.
+CREATE TABLE IF NOT EXISTS payments (
+    id            INTEGER PRIMARY KEY,
+    case_id       INTEGER NOT NULL REFERENCES cases(id),
+    amount        INTEGER NOT NULL,
+    method        TEXT NOT NULL,
+    reference     TEXT,
+    confirmed_by  TEXT,
+    confirmed_at  TEXT,
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    id            INTEGER PRIMARY KEY,
+    case_id       INTEGER NOT NULL REFERENCES cases(id),
+    doc_type      TEXT NOT NULL,
+    file_path     TEXT,
+    status        TEXT NOT NULL DEFAULT 'submitted'
+                  CHECK (status IN ('submitted', 'accepted', 'rejected')),
+    note          TEXT,
+    created_at    TEXT NOT NULL,
+    UNIQUE (case_id, doc_type)
+);
+
+-- 체류 만료일, 허가기간 등 기한
+CREATE TABLE IF NOT EXISTS deadlines (
+    id            INTEGER PRIMARY KEY,
+    client_id     INTEGER NOT NULL REFERENCES clients(id),
+    case_id       INTEGER REFERENCES cases(id),
+    kind          TEXT NOT NULL,
+    due_date      TEXT NOT NULL,         -- YYYY-MM-DD
+    note          TEXT,
+    created_at    TEXT NOT NULL
+);
+
+-- AI와 사람의 모든 쓰기 행동
+CREATE TABLE IF NOT EXISTS audit_log (
+    id          INTEGER PRIMARY KEY,
+    actor_role  TEXT NOT NULL,
+    actor_id    TEXT,
+    action      TEXT NOT NULL,
+    target      TEXT,
+    detail      TEXT,                    -- JSON
+    created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cases_client ON cases(client_id);
+CREATE INDEX IF NOT EXISTS idx_events_case ON case_events(case_id);
+CREATE INDEX IF NOT EXISTS idx_deadlines_due ON deadlines(due_date);
