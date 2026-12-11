@@ -62,7 +62,7 @@ class ClaudeLLM:
             max_tokens=16000,
             system=system,
             messages=messages,
-            tools=tools,
+            **({"tools": tools} if tools else {}),
             output_config={"effort": self.effort},
             cache_control={"type": "ephemeral"},   # 고정된 지침·도구 목록을 캐시
             # 안전 분류기가 요청을 거절하면 서버가 기본 대체 모델로 다시 시도합니다.

@@ -20,12 +20,57 @@
     <dt>이름</dt><dd>{{ client.name }}</dd>
     <dt>국적·언어</dt><dd>{{ client.nationality or '-' }} · {{ client.language }}</dd>
     <dt>연락처</dt><dd>{{ phone or '-' }}</dd>
+    <dt>이메일</dt><dd>{{ client_email or '미등록' }}</dd>
     <dt>여권번호</dt><dd>{{ client.passport_no_masked or '미등록' }}</dd>
     <dt>외국인등록번호</dt><dd>{{ '등록됨' if client.has_alien_reg_no else '미등록' }}</dd>
     <dt>개인정보 동의</dt><dd>{{ (client.consent_at or '-')[:16] }}</dd>
   </dl>
+  <form method="post" action="{{ url_for('case_email', case_id=s.case_id) }}" class="inline">{{ token() }}
+    <label>고객 이메일 <input name="email" type="email" maxlength="254" value="{{ client_email or '' }}"></label>
+    <button>저장</button></form>
   <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='token') }}">{{ token() }}
     <button>고객 포털 접속 코드 재발급</button></form>
+</section>
+
+<section class="card wide talk" id="talk">
+  <h2>고객과 대화 <span class="tag">고객 언어 {{ talk_lang }}</span></h2>
+  <p class="muted small">한국어로 쓰면 AI가 고객 언어로 번역해 함께 보냅니다. 고객 답장은 한국어 번역과 원문을 같이 보여 줍니다.
+    {% if missing %}아직 없는 상담 정보: <b>{{ missing|join(', ') }}</b>{% endif %}</p>
+  <div class="thread">
+    {% for m in talk %}
+      <div class="bubble {{ 'me' if m.mine else 'them' }}">
+        <div class="who">{{ '행정사 ' ~ m.author if m.sender == 'admin' else '고객' }} · {{ m.at }}
+          {% if m.mine %}· {{ '읽음' if m.read else '안 읽음' }}{% endif %}</div>
+        <p>{{ m.text }}</p>
+        {% if m.original %}<p class="orig">원문({{ m.lang }}): {{ m.original }}</p>{% endif %}
+        {% if m.untranslated %}<p class="orig warn">번역 없음 — 원문 그대로입니다.</p>{% endif %}
+        {% if m.sent_untranslated %}<p class="orig warn">번역 없음 — 고객에게 한국어 원문이 보였습니다.</p>{% endif %}
+        {% if m.mine and m.other_side and m.other_side != m.text %}<p class="orig">고객에게 보인 번역: {{ m.other_side }}</p>{% endif %}
+      </div>
+    {% else %}
+      <p class="muted">아직 주고받은 메시지가 없습니다.</p>
+    {% endfor %}
+  </div>
+  {% if talk_closed %}
+    <p class="muted">종료된 사건이라 메시지를 보낼 수 없습니다.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('case_message', case_id=s.case_id) }}">{{ token() }}
+    <textarea name="text" rows="5" maxlength="2000" placeholder="고객에게 보낼 질문이나 안내를 한국어로 쓰세요." required>{{ talk_draft or '' }}</textarea>
+    <label class="check"><input type="checkbox" name="by_email" value="1"
+        {% if client_email and mail_ready %}checked{% endif %}{% if not client_email or not mail_ready %} disabled{% endif %}>
+      이메일로도 보내기
+      <span class="muted small">{% if not client_email %}(고객 이메일 미등록){% elif not mail_ready %}(메일 설정 안 됨 · README 참고){% else %}→ {{ client_email }}, 답장은 '받은 메일 가져오기'로 들어옵니다{% endif %}</span></label>
+    <div class="row">
+      <button class="primary">보내기</button>
+      <button formaction="{{ url_for('case_suggest', case_id=s.case_id) }}" formnovalidate>AI 질문 초안 만들기</button>
+    </div>
+  </form>
+  <div class="row send">
+    <textarea id="notify-{{ s.case_id }}" class="sr" readonly>{{ notify_text }}</textarea>
+    <button type="button" class="copy" data-target="notify-{{ s.case_id }}">고객 알림 문구 복사</button>
+    <span class="muted small">새 메시지가 있다고 카카오톡·문자로 알릴 때 붙여 넣으세요.</span>
+  </div>
+  {% endif %}
 </section>
 
 <section class="card">

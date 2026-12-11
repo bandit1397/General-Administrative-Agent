@@ -56,7 +56,7 @@ def resolve_token(conn: sqlite3.Connection, code: str) -> int | None:
 
 def submit_inquiry(conn: sqlite3.Connection, *, name: str, phone: str, language: str, service_code: str,
                    message: str, consent: bool, nationality: str | None = None,
-                   transcript: list[tuple[str, str]] | None = None) -> dict:
+                   transcript: list[tuple[str, str]] | None = None, email: str | None = None) -> dict:
     """웹 상담 신청: 고객 등록 → 사건(문의) 생성 → 대화 기록 첨부 → 접속 코드 발급."""
     if not consent:
         raise ValueError("개인정보 수집·이용에 동의해야 신청할 수 있습니다.")
@@ -67,7 +67,7 @@ def submit_inquiry(conn: sqlite3.Connection, *, name: str, phone: str, language:
         language = "ko"
     get_card(service_code)
     client_id = create_client(conn, WEB, name, nationality=(nationality or None), language=language,
-                              phone=phone, consent=True)
+                              phone=phone, consent=True, email=email)
     opened = case_tool.open_case(conn, WEB, client_id, service_code)
     with conn:
         rows = [("client", mask_text(message))] if message else []

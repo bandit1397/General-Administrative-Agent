@@ -119,3 +119,12 @@ label.wide { display: grid; }
 .reminder h2 { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .reminder textarea { font-size: 15px; line-height: 1.6; }
 .row.send { justify-content: flex-start; margin-top: 8px; }
+.talk .thread { display: flex; flex-direction: column; gap: 10px; max-height: 480px; overflow-y: auto; margin: 10px 0; }
+.bubble { max-width: 80%; padding: 8px 12px; border-radius: 12px; border: 1px solid #d6dbe3; background: #fff; }
+.bubble.me { align-self: flex-end; background: #eef4ff; border-color: #c4d4f5; }
+.bubble p { margin: 4px 0; white-space: pre-wrap; }
+.bubble .who { font-size: 12px; color: #667; }
+.bubble .orig { font-size: 13px; color: #556; border-top: 1px dashed #ccd; padding-top: 4px; }
+.bubble .orig.warn { color: #a15c00; }
+.sr { position: absolute; left: -9999px; width: 1px; height: 1px; }
+.card.wide { grid-column: 1 / -1; }

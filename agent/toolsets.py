@@ -84,6 +84,10 @@ def _case_detail(conn, actor, case_id):
         "intake": from_json(row["intake"]) or {},
         "conversation": [{"speaker": m["speaker"], "message": m["message"], "at": m["created_at"][:16]}
                          for m in reversed(msgs)],
+        "messages_with_client": [
+            {"from": "행정사" if m["sender"] == "admin" else "고객", "text": mask_text(m["t"]), "at": m["created_at"][:16]}
+            for m in conn.execute("SELECT sender, COALESCE(body_ko, body) AS t, created_at FROM case_messages"
+                                  " WHERE case_id = ? ORDER BY id DESC LIMIT 60", (case_id,)).fetchall()[::-1]],
         "quotation_total": quote["total"] if quote else None,
         "last_approval": dict(pending) if pending else None,
         "timeline": [s["state"] for s in status["timeline"]],
@@ -129,7 +133,8 @@ STAFF_TOOLS: tuple[Tool, ...] = (
          lambda conn, actor, case_id, summary: approval.request_approval(conn, actor, case_id, summary)),
     Tool("get_case_detail", "A",
          "사건 하나의 상담 내용 전체를 봅니다: 고객(가린 값, 동의 여부), 웹 신청 내용과 고객·AI·행정사 대화 기록,"
-         " 이미 저장된 입력값, 견적, 승인 요청. 사건 번호가 주어지면 가장 먼저 이 도구로 읽습니다.",
+         " 행정사와 고객이 대화창에서 주고받은 메시지(한국어), 이미 저장된 입력값, 견적, 승인 요청."
+         " 사건 번호가 주어지면 가장 먼저 이 도구로 읽습니다.",
          {"case_id": I}, ("case_id",), _case_detail),
     Tool("get_case_status", "A", "사건의 현재 단계와 이력을 봅니다.", {"case_id": I}, ("case_id",),
          lambda conn, actor, case_id: case.get_case_status(conn, actor, case_id)),

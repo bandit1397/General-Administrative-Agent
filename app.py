@@ -32,6 +32,8 @@ def demo_llm_factory():
     from agent.llm import LLMReply, parse_content
 
     class EchoLLM:
+        translates = False      # 번역·질문 제안은 하지 않음 (원문만 전달)
+
         def reply(self, system, messages, tools) -> LLMReply:
             return parse_content([{"type": "text", "text": (
                 "(데모 모드) 실제 AI 대신 정해진 답을 보여 줍니다.\n"

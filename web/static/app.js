@@ -100,7 +100,7 @@
     e.preventDefault();
     const f = e.target;
     const r = await api("/api/inquiry", {
-      name: f.name.value, phone: f.phone.value, nationality: f.nationality.value,
+      name: f.name.value, phone: f.phone.value, email: f.email.value, nationality: f.nationality.value,
       service_code: f.service_code.value, message: f.message.value, consent: f.consent.checked,
     });
     if (!r.ok) {
@@ -186,11 +186,76 @@
         li.textContent = `${t.at} ${t.state}`;
         ol.appendChild(li);
       });
-      div.append(b, st, ol);
+      div.append(b, st);
+      if (c.unread) {
+        const n = document.createElement("span");
+        n.className = "badge";
+        n.textContent = `${S.talk_new} ${c.unread}`;
+        div.appendChild(n);
+      }
+      div.appendChild(ol);
       if (c.docs) div.appendChild(renderDocs(c));
+      div.appendChild(renderTalk(c));
       box.appendChild(div);
     });
     box.hidden = false;
+  }
+
+  function renderTalk(c) {
+    const wrap = document.createElement("div");
+    wrap.className = "talk";
+    const h = document.createElement("h3");
+    h.textContent = S.talk_title;
+    wrap.appendChild(h);
+    const list = document.createElement("div");
+    list.className = "thread";
+    if (!c.talk.length) {
+      const p = document.createElement("p");
+      p.className = "muted small";
+      p.textContent = S.talk_empty;
+      list.appendChild(p);
+    }
+    c.talk.forEach((m) => {
+      const b = document.createElement("div");
+      b.className = "bubble " + (m.mine ? "me" : "them");
+      const who = document.createElement("div");
+      who.className = "who";
+      who.textContent = `${m.mine ? S.talk_me : S.talk_office} · ${m.at}`;
+      const p = document.createElement("p");
+      p.textContent = m.text;
+      b.append(who, p);
+      if (m.original) {
+        const o = document.createElement("p");
+        o.className = "orig";
+        o.textContent = `${S.talk_orig}: ${m.original}`;
+        b.appendChild(o);
+      }
+      list.appendChild(b);
+    });
+    wrap.appendChild(list);
+    if (c.can_talk) {
+      const form = document.createElement("form");
+      form.className = "talk-form";
+      const ta = document.createElement("textarea");
+      ta.rows = 3;
+      ta.maxLength = 2000;
+      ta.required = true;
+      ta.placeholder = S.talk_ph;
+      const btn = document.createElement("button");
+      btn.textContent = S.talk_send;
+      form.append(ta, btn);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        btn.disabled = true;
+        const r = await api("/api/messages", { case_id: c.case_id, text: ta.value });
+        btn.disabled = false;
+        if (r.ok) renderCases(r.json.cases, r.json.notices);
+        else alertBox(r.json.error || S.err_message, form);
+      });
+      wrap.appendChild(form);
+    }
+    setTimeout(() => { list.scrollTop = list.scrollHeight; }, 0);
+    return wrap;
   }
 
   const DOC_LABEL = { "미제출": S.doc_missing, submitted: S.doc_submitted, accepted: S.doc_accepted,

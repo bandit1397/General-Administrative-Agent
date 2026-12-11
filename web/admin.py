@@ -24,9 +24,11 @@ from agent.llm import LLM
 from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
 from security.roles import Actor, Role
-from tools import (approval, case as case_tool, contract, document, files, payment, portal, reminders, schedule,
+from tools import (approval, case as case_tool, contract, document, files, mailer, messages as msg_tool, payment,
+                   portal,
+                   reminders, schedule,
                    service_catalog)
-from tools.client import get_client
+from tools.client import get_client, set_email
 from tools.fee import format_won
 from tools.visa_check import check_eligibility
 from web.common import configure
@@ -45,7 +47,7 @@ class AdminError(Exception):
 
 def create_admin_app(db_path: str | None = None, password_hash: str | None = None,
                      llm_factory: Callable[[], LLM] | None = None, office_name: str | None = None,
-                     admin_id: str | None = None) -> Flask:
+                     admin_id: str | None = None, mail_transport=None) -> Flask:
     app = Flask(__name__)
     configure(app, "gaa_admin")
     app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
@@ -57,6 +59,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
     lock = {"fails": 0, "until": 0.0}
     bots: OrderedDict[str, dict] = OrderedDict()
     llm_state = {"llm": None, "error": None}
+    mail = mail_transport if mail_transport is not None else mailer.transport_from_env()
 
     from workflow.state_machine import TransitionError
     from security.roles import PermissionDenied
@@ -82,7 +85,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
 
     @app.context_processor
     def _ctx():
-        return {"csrf": session.get("csrf"), "office": office, "admin_name": admin.actor_id,
+        return {"csrf": session.get("csrf"), "office": office, "admin_name": admin.actor_id, "mail_ready": mail is not None,
                 "logged_in": bool(session.get("admin"))}
 
     def login_required(view):
@@ -201,6 +204,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             waiting=cases_in(State.APPROVED, State.CONTRACTED, State.UNDER_EXAMINATION),
             deadlines=schedule.due_within(g.conn, admin, 90),
             reminder_drafts=reminders.listing(g.conn, admin, "draft"),
+            unread=msg_tool.unread_for_admin(g.conn),
             counts=[(s.value, counts.get(s.value, 0)) for s in State],
         )
 
@@ -251,9 +255,17 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         card = service_catalog.get_card(row["service_code"])
         quote = contract.latest_quotation(g.conn, case_id)
         st = State(row["state"])
+        client_lang = g.conn.execute("SELECT language FROM clients WHERE id = ?", (row["client_id"],)).fetchone()[0]
+        drafts = session.get("msg_draft") or {}
+        draft = drafts.pop(str(case_id), None)
+        session["msg_draft"] = drafts
         return render_template(
             "admin/case.html",
             s=status, st=st, card=card, intake=intake, new_code=new_code,
+            talk=msg_tool.thread(g.conn, admin, case_id), talk_closed=row["state"] in msg_tool.CLOSED,
+            talk_draft=draft, talk_lang=client_lang,
+            client_email=mailer.client_email(g.conn, case_id)[0], notify_text=msg_tool.notify_text(client_lang, office),
+            missing=[i["label"] for i in msg_tool.missing_inputs(row)],
             client=get_client(g.conn, admin, row["client_id"]),
             phone=g.conn.execute("SELECT phone FROM clients WHERE id = ?", (row["client_id"],)).fetchone()[0],
             eligibility=check_eligibility(row["service_code"], intake),
@@ -283,6 +295,78 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             return case_view(case_id)
         except case_tool.NotFound:
             abort(404)
+
+    # ── 고객과 대화 ───────────────────────────────────────────────────
+    @app.post("/cases/<int:case_id>/messages")
+    @login_required
+    def case_message(case_id: int):
+        llm = get_llm()
+        text = request.form.get("text", "")
+        result = act(lambda: msg_tool.send(g.conn, admin, case_id, text, msg_tool.make_translator(llm)),
+                     "메시지를 보냈습니다. 고객이 고객 창구에 로그인하면 보입니다.")
+        if result is None:
+            _keep_draft(case_id, text)
+            return redirect(url_for("case_detail", case_id=case_id) + "#talk")
+        if result is not True and result["needs_translation"] and not result["translated"]:
+            flash("AI 번역을 쓸 수 없어 한국어 원문만 전달했습니다.", "error")
+        if request.form.get("by_email") and result is not True:
+            if mail is None:
+                flash("메일 설정이 없어 이메일은 보내지 않았습니다. README의 '이메일 설정'을 참고하세요.", "error")
+            else:
+                try:
+                    to = mailer.email_message(g.conn, admin, case_id, result["message_id"], mail, office)
+                    flash(f"{to} 로 이메일도 보냈습니다.", "ok")
+                except mailer.MailError as e:
+                    flash(str(e), "error")
+        return redirect(url_for("case_detail", case_id=case_id) + "#talk")
+
+    @app.post("/cases/<int:case_id>/email")
+    @login_required
+    def case_email(case_id: int):
+        try:
+            row = case_tool.load(g.conn, case_id)
+        except case_tool.NotFound:
+            abort(404)
+        value = request.form.get("email", "")
+        act(lambda: set_email(g.conn, admin, row["client_id"], value),
+            "고객 이메일을 저장했습니다." if value.strip() else "고객 이메일을 지웠습니다.")
+        return redirect(url_for("case_detail", case_id=case_id))
+
+    @app.post("/mail/fetch")
+    @login_required
+    def mail_fetch():
+        if mail is None:
+            flash("메일 설정이 없습니다. README의 '이메일 설정'을 참고하세요.", "error")
+            return redirect(url_for("dashboard"))
+        try:
+            r = mailer.fetch_replies(g.conn, admin, mail, msg_tool.make_translator(get_llm()))
+        except Exception as e:      # 서버 연결·로그인 실패 등
+            flash(f"메일을 가져오지 못했습니다 ({type(e).__name__}). 메일 설정과 인터넷 연결을 확인하세요.", "error")
+            return redirect(url_for("dashboard"))
+        msg = f"고객 답장 {r['imported']}건을 대화창으로 가져왔습니다."
+        if r["attachments"]:
+            msg += f" 첨부 파일 {r['attachments']}개는 가져오지 않았습니다(고객 창구 업로드를 안내하세요)."
+        if r["rejected"]:
+            msg += f" 확인되지 않은 메일 {r['rejected']}건은 넣지 않았습니다(보낸 사람이 등록 이메일과 다름 등)."
+        flash(msg, "ok")
+        return redirect(url_for("dashboard") + ("#unread" if r["imported"] else ""))
+
+    @app.post("/cases/<int:case_id>/suggest")
+    @login_required
+    def case_suggest(case_id: int):
+        try:
+            s = msg_tool.suggest_questions(g.conn, admin, case_id, get_llm())
+        except case_tool.NotFound:
+            abort(404)
+        _keep_draft(case_id, s["text"])
+        flash("AI가 질문 초안을 만들었습니다. 고친 뒤 보내세요." if s["by"] == "AI"
+              else "아직 없는 상담 정보로 기본 질문을 만들었습니다. 고친 뒤 보내세요.", "ok")
+        return redirect(url_for("case_detail", case_id=case_id) + "#talk")
+
+    def _keep_draft(case_id: int, text: str):
+        drafts = session.get("msg_draft") or {}
+        drafts[str(case_id)] = text[:msg_tool.MAX_LEN]
+        session["msg_draft"] = dict(list(drafts.items())[-5:])
 
     @app.post("/cases/<int:case_id>/<action>")
     @login_required

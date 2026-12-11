@@ -4,12 +4,31 @@
 <h1>오늘 할 일</h1>
 <div class="stats">
   <a class="stat {% if approvals %}hot{% endif %}" href="{{ url_for('approvals') }}"><b>{{ approvals|length }}</b>승인 대기</a>
+  <a class="stat {% if unread %}hot{% endif %}" href="#unread"><b>{{ unread|sum(attribute='n') }}</b>새 고객 메시지</a>
   <a class="stat {% if inquiries %}hot{% endif %}" href="#inquiries"><b>{{ inquiries|length }}</b>새 웹 상담 신청</a>
   <a class="stat {% if payments %}hot{% endif %}" href="#payments"><b>{{ payments|length }}</b>입금 확인 대기</a>
   <a class="stat {% if review %}hot{% endif %}" href="#review"><b>{{ review|length }}</b>서류 검토·접수 대기</a>
   <a class="stat" href="{{ url_for('deadlines') }}"><b>{{ deadlines|length }}</b>90일 안 기한</a>
   <a class="stat {% if reminder_drafts %}hot{% endif %}" href="{{ url_for('reminder_list') }}"><b>{{ reminder_drafts|length }}</b>보낼 만료 알림</a>
 </div>
+
+<section class="card row">
+  <div><b>고객 이메일 답장</b> <span class="muted small">{% if mail_ready %}사무실 메일함에서 고객 답장을 가져와 대화창에 넣습니다.{% else %}메일 설정이 없습니다. README의 '이메일 설정'을 참고하세요.{% endif %}</span></div>
+  <form method="post" action="{{ url_for('mail_fetch') }}">{{ token() }}<button {% if not mail_ready %}disabled{% endif %}>받은 메일 가져오기</button></form>
+</section>
+
+{% if unread %}
+<section class="card" id="unread">
+  <h2>새 고객 메시지</h2>
+  {% for u in unread %}
+    <div class="item row">
+      <div><a href="{{ url_for('case_detail', case_id=u.case_id) }}#talk"><b>{{ u.request_no }}</b> {{ u.client_name }}</a>
+        <span class="tag warn">{{ u.n }}건</span> <span class="muted">{{ u.last_at[:16] }}</span><br>{{ (u.last_ko or u.last_body)[:160] }}</div>
+      <a class="btn" href="{{ url_for('case_detail', case_id=u.case_id) }}#talk">답하러 가기</a>
+    </div>
+  {% endfor %}
+</section>
+{% endif %}
 
 <section class="card" id="approvals">
   <h2>승인 대기</h2>

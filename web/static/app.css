@@ -105,3 +105,13 @@ dialog input:not([type=checkbox]), dialog select, dialog textarea { width: 100%;
 .doc-error { flex-basis: 100%; font-size: 14px; }
 .notice-msg { border: 1px solid var(--accent); border-left-width: 4px; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
 .notice-msg p { margin: 4px 0 0; white-space: pre-wrap; }
+.talk { margin-top: 12px; }
+.talk .thread { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; margin: 8px 0; }
+.bubble { max-width: 85%; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line, #d6dbe3); }
+.bubble.me { align-self: flex-end; background: rgba(60, 110, 220, .08); }
+.bubble p { margin: 4px 0 0; white-space: pre-wrap; }
+.bubble .who { font-size: 12px; opacity: .7; }
+.bubble .orig { font-size: 13px; opacity: .75; border-top: 1px dashed currentColor; padding-top: 4px; }
+.talk-form { display: flex; gap: 8px; align-items: flex-end; }
+.talk-form textarea { flex: 1; }
+.badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; }

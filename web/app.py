@@ -25,7 +25,7 @@ from db.database import DEFAULT_DB_PATH, connect
 from security import audit_log
 from security.roles import Actor, Role
 from tools import case as case_tool
-from tools import document, files, portal, reminders, service_catalog
+from tools import document, files, messages as msg_tool, portal, reminders, service_catalog
 from web.common import configure
 from web.i18n import LANGS, doc_label, state_label, t
 
@@ -33,6 +33,7 @@ MAX_MESSAGE = 1500
 HOURLY_LIMIT = 20
 MAX_SESSIONS = 500
 UPLOAD_LIMIT = 30          # 시간당 업로드 수
+MESSAGE_LIMIT = 30         # 시간당 행정사에게 보내는 메시지 수
 
 
 @dataclass
@@ -44,6 +45,7 @@ class Chat:
     transcript: list[tuple[str, str]] = field(default_factory=list)
     sent: deque = field(default_factory=deque)
     uploads: deque = field(default_factory=deque)
+    messages: deque = field(default_factory=deque)
 
 
 class ChatStore:
@@ -190,7 +192,8 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
             r = portal.submit_inquiry(
                 g.conn, name=str(d.get("name", "")), phone=str(d.get("phone", "")), language=c.lang,
                 nationality=str(d.get("nationality", ""))[:50], service_code=str(d.get("service_code", "")),
-                message=str(d.get("message", "")), consent=d.get("consent") is True, transcript=c.transcript)
+                message=str(d.get("message", "")), consent=d.get("consent") is True, transcript=c.transcript,
+                email=str(d.get("email", ""))[:254])
         except (ValueError, KeyError):
             return jsonify(error=t(c.lang)["err_input"]), 400
         c.client_id, c.assistant = r["client_id"], None     # 신청한 고객으로 바로 로그인
@@ -253,12 +256,38 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
             return jsonify(error=s["err_upload"]), 400
         return jsonify(ok=True, cases=my_cases(c), notices=notices(c))
 
+    @app.post("/api/messages")
+    def api_messages():
+        c = chat()
+        s = t(c.lang)
+        if c.client_id is None:
+            return jsonify(error="login"), 401
+        now_t = time.time()
+        while c.messages and now_t - c.messages[0] > 3600:
+            c.messages.popleft()
+        if len(c.messages) >= MESSAGE_LIMIT:
+            return jsonify(error=s["err_limit"]), 429
+        data = body()
+        try:
+            case_id = int(data.get("case_id", ""))
+        except (TypeError, ValueError):
+            return jsonify(error=s["err_input"]), 400
+        c.messages.append(now_t)
+        actor = Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id)
+        try:
+            msg_tool.send(g.conn, actor, case_id, str(data.get("text", "")), msg_tool.make_translator(get_llm()))
+        except Exception as e:   # 다른 고객 사건, 빈 메시지, 종료된 사건 등
+            app.logger.info("message refused: %s", type(e).__name__)
+            return jsonify(error=s["err_message"]), 400
+        return jsonify(ok=True, cases=my_cases(c), notices=notices(c))
+
     def notices(c: Chat) -> list[dict]:
         return reminders.for_client(g.conn, Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id))
 
     def my_cases(c: Chat) -> list[dict]:
         actor = Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id)
         rows = g.conn.execute("SELECT id FROM cases WHERE client_id = ? ORDER BY id", (c.client_id,)).fetchall()
+        unread = msg_tool.unread_for_client(g.conn, c.client_id)
         out = []
         for r in rows:
             st = case_tool.get_case_status(g.conn, actor, r["id"])
@@ -270,7 +299,10 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
                          "status": d["status"], "note": d["note"],
                          "file": (ups.get(d["doc_type"]) or {}).get("original_name")}
                         for d in document.check_documents(g.conn, actor, r["id"])["items"]]
+            talk = [{k: m[k] for k in ("mine", "text", "original", "at", "read")}
+                     for m in msg_tool.thread(g.conn, actor, r["id"])]
             out.append({"case_id": r["id"], "request_no": st["request_no"], "case_no": st["case_no"],
+                        "talk": talk, "unread": unread.get(r["id"], 0), "can_talk": st["state"] not in msg_tool.CLOSED,
                         "can_upload": st["state"] == "서류수집", "docs": docs,
                         "state": state_label(st["state"], c.lang),
                         "service": card.get("name_en") if c.lang != "ko" else card["name_ko"],

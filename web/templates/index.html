@@ -58,6 +58,7 @@
     <p class="muted">{{ s.form_desc }}</p>
     <label>{{ s.name }}<input name="name" required maxlength="100" autocomplete="name"></label>
     <label>{{ s.phone }}<input name="phone" required maxlength="30" inputmode="tel" autocomplete="tel"></label>
+    <label>{{ s.email }}<input name="email" type="email" maxlength="254" autocomplete="email"></label>
     <label>{{ s.nationality }}<input name="nationality" maxlength="50" autocomplete="country-name"></label>
     <label>{{ s.service }}<select name="service_code" id="service" required></select></label>
     <label>{{ s.message }}<textarea name="message" rows="3" maxlength="2000"></textarea></label>

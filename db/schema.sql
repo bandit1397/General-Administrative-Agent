@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS clients (
     nationality       TEXT,
     language          TEXT NOT NULL DEFAULT 'ko',
     phone             TEXT,
+    email             TEXT,
     passport_no_enc   TEXT,
     alien_reg_no_enc  TEXT,
     consent_at        TEXT,              -- 개인정보 수집·이용 동의 시각
@@ -179,3 +180,17 @@ CREATE TABLE IF NOT EXISTS reminders (
     created_at   TEXT NOT NULL,
     UNIQUE (deadline_id, bucket)
 );
+
+-- 행정사 ⇄ 고객 대화창 (사건별). body 는 원문, body_ko 는 행정사용 한국어, body_client 는 고객 언어.
+CREATE TABLE IF NOT EXISTS case_messages (
+    id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES cases(id),
+    sender TEXT NOT NULL CHECK (sender IN ('client','admin')), author TEXT NOT NULL,
+    lang TEXT NOT NULL, body TEXT NOT NULL, body_ko TEXT, body_client TEXT,
+    translated INTEGER NOT NULL DEFAULT 0, read_at TEXT, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_case_messages_case ON case_messages(case_id, id);
+
+-- 이메일 송수신 기록 (대화창 메시지를 메일로 보내고, 고객 답장을 가져옴)
+CREATE TABLE IF NOT EXISTS mail_log (
+    id INTEGER PRIMARY KEY, case_id INTEGER REFERENCES cases(id), message_id INTEGER REFERENCES case_messages(id),
+    direction TEXT NOT NULL CHECK (direction IN ('out','in')), address TEXT, subject TEXT,
+    status TEXT NOT NULL CHECK (status IN ('sent','failed','imported','rejected')), note TEXT, created_at TEXT NOT NULL);
