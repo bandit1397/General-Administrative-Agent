@@ -121,11 +121,13 @@ DEMO_REPORT = """\
 - 3학년 이상 한국어 능력 기준: 충족
 - 직전 학기 성적 기준: 충족
 - 허용되지 않는 업종이 아님: 충족
-등록된 기준이 아직 행정사 확인 전 샘플이라 종합 결과는 '확인 필요'입니다. 출처: 체류자격별 안내매뉴얼(유학 D-2), 시행일 기재 필요.
+TOPIK·성적·업종 기준은 법무부 매뉴얼에 있는데 아직 자료에 없고, 규칙 카드의 값은 행정사 확인 전 샘플이라 종합 결과는 '확인 필요'입니다.
 
 **필요 서류** 여권, 외국인등록증, 표준근로계약서, 사업자등록증 사본, 성적증명서, TOPIK 성적표, 시간제취업 확인서
 
-**견적** 대행 보수 100,000원 + 부가세 10,000원 = 110,000원. 정부 수수료는 별도 확인.
+**견적** 대행 보수 100,000원 + 부가세 10,000원 = 110,000원. 정부 수수료(체류자격 외 활동허가) 2만원은 별도입니다(출입국관리법 시행규칙 제72조 제2호 단서).
+
+**법적 근거** 출입국관리법 제20조(체류자격 외 활동), 시행 2026-10-02 / 같은 법 시행령 제25조(체류자격 외 활동허가), 시행 2026-12-03
 
 **행정사 확인이 필요한 사항** 근무처 세부 업종과 주당 근무시간, 근로계약서 체결 여부, 대학 담당자 확인
 
@@ -135,7 +137,8 @@ DEMO_REPORT = """\
 def demo_llm() -> ScriptedLLM:
     """실제 Claude가 할 법한 도구 호출 순서를 흉내 내는 가짜 LLM (연결 확인용)."""
     return ScriptedLLM([
-        tool_reply(("get_service_info", {"service_code": "D2_PARTTIME"})),
+        tool_reply(("get_service_info", {"service_code": "D2_PARTTIME"}),
+                   ("get_article", {"law": "출입국관리법", "article": "제20조"})),
         tool_reply(("check_eligibility", {"service_code": "D2_PARTTIME", "inputs": DEMO_INTAKE}),
                    ("find_clients", {"name_query": "Nguyen Van Minh"})),
         tool_reply(("register_client", {"name": "Nguyen Van Minh", "nationality": "Vietnam", "language": "vi",

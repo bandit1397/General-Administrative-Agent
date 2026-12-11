@@ -39,6 +39,20 @@ AI가 호출할 업무 도구와, AI가 어길 수 없는 규칙입니다.
 > 행정사가 최신 체류자격별 안내매뉴얼로 확인하고 고친 뒤 `verified: true` 로 바꿔야 합니다.
 > 확인 전 카드의 요건 검토 종합 결과는 항상 "확인 필요"로 나옵니다.
 
+### 2단계: 법령 검색 RAG (완료)
+
+AI가 `search_law`(검색)와 `get_article`(조문 전문) 도구로 법령을 찾아 근거를 인용합니다. 결과마다 인용 표기, 시행일, 원문 출처가 붙습니다.
+
+| 구성 | 파일 | 내용 |
+|---|---|---|
+| 법령 원문 | `knowledge/laws/` | 출입국관리법·국적법의 법률·시행령·시행규칙 (636개 조문) |
+| 안내 문서 | `knowledge/guides/` | 정부 수수료, 체류기간 연장 안내 |
+| 검색 엔진 | `rag/` | 조문 단위로 나눠 한국어 BM25 검색 (외부 모델 불필요) |
+| 법령 갱신 | `scripts/update_laws.py` | 개정된 법령을 내려받고 시행일 변경을 알림 |
+
+- 규칙 카드에 실제 정부 수수료(시행규칙 제72조)와 근거 조문을 넣었고, 인용한 조문·시행일이 실제 법령과 맞는지 테스트로 검사합니다.
+- 체류자격별 세부 기준(TOPIK, 허용 시간 등)이 있는 법무부 '체류자격별 통합 안내 매뉴얼'은 아직 들어 있지 않습니다. 자세한 내용은 [`knowledge/README.md`](knowledge/README.md)를 보세요.
+
 ## 실행
 
 ```bash
@@ -47,6 +61,7 @@ python -m venv .venv
 .venv/Scripts/python -m pytest -q                         # 테스트
 .venv/Scripts/python scripts/demo_stage0.py               # 0단계: 업무 엔진 데모
 .venv/Scripts/python scripts/assistant.py --demo          # 1단계: 가짜 LLM으로 연결 시연 (API 불필요)
+.venv/Scripts/python scripts/update_laws.py --check        # 2단계: 법령 개정 여부 확인
 ```
 
 ### 실제 Claude로 내부 비서 실행

@@ -17,6 +17,7 @@ from tools import approval, case, contract, document, service_catalog
 from tools.case import NotFound
 from tools.client import create_client
 from tools.fee import get_fee
+from tools.law_search import get_article, search_law
 from tools.visa_check import check_eligibility
 from workflow.state_machine import TERMINAL, TransitionError
 
@@ -106,6 +107,14 @@ STAFF_TOOLS: tuple[Tool, ...] = (
     Tool("check_documents", "A", "사건의 서류 제출 현황을 봅니다.", {"case_id": I}, ("case_id",),
          lambda conn, actor, case_id: document.check_documents(conn, actor, case_id)),
     Tool("list_open_cases", "A", "진행 중인(종료되지 않은) 사건 목록을 봅니다.", {}, (), _open_cases),
+    Tool("search_law", "A",
+         "출입국관리법·국적법(법률·시행령·시행규칙)과 안내 문서를 검색합니다. 결과마다 인용 표기, 시행일, 출처가 있습니다. "
+         "law 에 '출입국관리법 시행규칙'처럼 법령명을 넣으면 그 법령 안에서만 찾습니다.",
+         {"query": S, "k": {"type": "integer", "description": "결과 수 (1~10, 기본 5)"}, "law": S}, ("query",),
+         lambda conn, actor, query, k=5, law=None: search_law(query, k, law)),
+    Tool("get_article", "A", "법령명과 조번호로 조문 전문을 봅니다. 예: law='출입국관리법 시행규칙', article='제72조'.",
+         {"law": S, "article": S}, ("law", "article"),
+         lambda conn, actor, law, article: get_article(law, article)),
 )
 
 
