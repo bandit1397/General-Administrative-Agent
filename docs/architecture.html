@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이민행정사 AI 사무실 구조</title>
+<meta name="claude:search" content="이민행정사 사무실을 위한 단일 AI Agent 시스템의 설계 구조도입니다. 행정사, AI 직원, Python 업무 도구, RAG 자료실, 업무 DB의 관계를 지하철 노선도처럼 그린 그림과, 상담부터 사후관리까지 사건이 거치는 13개 단계를 눌러 볼 수 있는 노선을 보여줍니다. 도구 권한 등급, 개인정보 처리, 폴더 구조, 개발 단계도 담은 아키텍처 설명 페이지입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design document shown to the office owner, calm and exact
+   IDEA a metro map: the office is a network of lines, each case rides one route
+   PICTURE system map (who talks to whom) + the case route with interchange stations where the 행정사 steps in
+   COLOUR white / night #0e1116; red 고객, blue AI, amber 행정사, black Python·장부, green 자료·단계
+   TYPE Figtree 800 + Noto Sans KR
+   LAYOUT title band, full-width map, then the route; sections in two columns that stack under 600px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef0f3);--mute:light-dark(#5a616d,#a2a9b5);--rule:light-dark(#e3e6ea,#272c35);--soft:light-dark(#f5f6f8,#161a21);--red:#e6261f;--blue:light-dark(#0a5cff,#4f8dff);--amber:#ffb400;--green:#00a05a;--k:light-dark(#111418,#e9eaec)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Figtree,"Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.1;letter-spacing:-.02em;margin:0 0 14px;font-weight:800;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;letter-spacing:-.01em;margin:0 0 10px;font-weight:800}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lead{font-size:18px;max-width:62ch}
+.mute{color:var(--mute)}
+.small{font-size:13px}
+header.band{border-bottom:1px solid var(--rule)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:18px;font-size:14px}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.legend i{width:26px;height:6px;border-radius:3px;display:inline-block}
+nav.scroll{display:flex;gap:6px;padding:10px max(5vw,16px);border-bottom:1px solid var(--rule);background:var(--bg);white-space:nowrap}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;padding:8px 12px;border-radius:999px;border:1px solid var(--rule)}
+nav a:hover,nav a:focus-visible{border-color:var(--ink)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+pre,.scroll{overflow-x:auto}
+html{scroll-padding-top:72px}
+.map{min-width:820px;width:100%;height:auto;display:block}
+.map text{fill:var(--ink);font-family:Figtree,"Noto Sans KR",sans-serif}
+.map .st{fill:var(--bg)}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mute);margin-top:10px;max-width:80ch}
+section{border-top:1px solid var(--rule)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px)}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
+/* route */
+.route{list-style:none;margin:24px 0 0;padding:0;display:grid;grid-template-columns:repeat(13,minmax(0,1fr))}
+.route li{position:relative;padding-top:34px;text-align:center}
+.route li::before{content:"";position:absolute;top:14px;left:0;right:0;height:8px;background:var(--blue)}
+.route li:first-child::before{left:50%;border-radius:4px 0 0 4px}
+.route li:last-child::before{right:50%}
+.route button{all:unset;cursor:pointer;display:block;width:100%;padding:0 2px;font-size:14px;font-weight:600;border-radius:8px;min-height:44px}
+.route button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.dot{position:absolute;top:8px;left:50%;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--bg);border:4px solid var(--blue);pointer-events:none}
+.hub .dot{width:26px;height:26px;margin-left:-13px;top:5px;border:5px solid var(--k);box-shadow:0 0 0 4px var(--amber)}
+.route li.on button{color:var(--blue)}
+.route li.on .dot{background:var(--blue)}
+.route li.hub.on .dot{background:var(--amber)}
+@media(max-width:900px){
+.route{grid-template-columns:minmax(0,1fr)}
+.route li{padding:0 0 0 46px;text-align:left}
+.route li::before{top:0;bottom:0;left:14px;right:auto;width:8px;height:auto}
+.route li:first-child::before{top:22px;left:14px;border-radius:0}
+.route li:last-child::before{bottom:calc(100% - 22px);right:auto}
+.dot{top:12px;left:18px}
+.route button{padding:10px 0}
+}
+.detail{margin-top:22px;border:1px solid var(--rule);border-radius:14px;padding:20px 22px;background:var(--soft);display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px}
+@media(max-width:700px){.detail{grid-template-columns:minmax(0,1fr)}}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 10px;border-radius:999px;margin:0 6px 6px 0;color:#fff}
+.t-AI{background:var(--blue)}.t-행정사{background:var(--amber);color:#111}.t-Python{background:var(--k);color:var(--bg)}.t-고객{background:var(--red)}
+code{font-family:ui-monospace,Consolas,monospace;font-size:14px;overflow-wrap:anywhere}
+.tools code{display:inline-block;background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:1px 7px;margin:0 6px 6px 0}
+.guard{border-left:4px solid var(--k);padding-left:12px}
+/* tables */
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}
+.lv{font-weight:800;white-space:nowrap}
+pre{background:var(--soft);border:1px solid var(--rule);border-radius:12px;padding:16px;font-size:13.5px;line-height:1.55;margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips code{border:1px solid var(--rule);border-radius:6px;padding:2px 8px}
+ul.plain{margin:0;padding-left:20px}
+ul.plain li{margin-bottom:6px}
+/* roadmap */
+.road{list-style:none;padding:0;margin:20px 0 0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0}
+.road li{position:relative;padding:40px 14px 0 0}
+.road li::before{content:"";position:absolute;top:14px;left:0;right:0;height:8px;background:var(--green)}
+.road li:last-child::before{right:auto;width:22px}
+.road li::after{content:"";position:absolute;top:6px;left:0;width:24px;height:24px;border-radius:50%;background:var(--bg);border:5px solid var(--green)}
+.road li.now::after{background:var(--green)}
+.road b{display:block;font-size:16px}
+.road span{display:block;font-size:14px;color:var(--mute)}
+@media(max-width:900px){
+.road{grid-template-columns:minmax(0,1fr)}
+.road li{padding:6px 0 18px 46px}
+.road li::before{top:0;bottom:0;left:8px;right:auto;width:8px;height:auto}
+.road li:last-child::before{width:8px;bottom:calc(100% - 20px)}
+.road li::after{top:6px}
+}
+.ask{counter-reset:q;list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(14em,1fr));gap:12px}
+.ask li{border:1px solid var(--rule);border-radius:12px;padding:16px}
+.ask b{display:block;margin-bottom:4px}
+@media(max-width:600px){table{font-size:13px}th,td{padding:8px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);flex:none;width:5.5em;color:var(--mute)}}
+@media(prefers-reduced-motion:no-preference){.detail{transition:opacity .2s}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>이민행정사 AI 사무실 구조</h1>
+<p class="lead">행정사 1명, AI 직원 1명, Python 업무 도구, 자료실(RAG), 장부(DB)로 구성합니다. AI는 상담하고 도구를 고르고 초안을 씁니다. <b>업무 순서와 권한은 Python이 강제하고</b>, 수임 승인과 접수는 행정사가 합니다.</p>
+<div class="legend">
+<span><i style="background:var(--red)"></i>고객 흐름</span>
+<span><i style="background:var(--blue)"></i>AI 직원</span>
+<span><i style="background:var(--amber)"></i>행정사 개입</span>
+<span><i style="background:var(--k)"></i>Python 규칙·장부</span>
+<span><i style="background:var(--green)"></i>자료·개발 단계</span>
+</div>
+<p class="small mute" style="margin-top:14px">설계 단계 문서입니다. 아직 구현하지 않았으며 금액은 모두 가상 예시입니다.</p>
+</div></header>
+
+<nav class="scroll" aria-label="섹션">
+<a href="#map">전체 구조</a><a href="#route">사건 노선</a><a href="#perm">도구 권한</a><a href="#privacy">개인정보</a><a href="#rules">규칙 카드</a><a href="#files">폴더·DB</a><a href="#screens">화면</a><a href="#road">개발 단계</a><a href="#ask">결정할 것</a>
+</nav>
+
+<div class="band" id="map"><div class="wrap">
+<figure>
+<div class="scroll">
+<svg class="map" viewBox="0 0 1000 500" role="img" aria-label="고객 메시지가 창구를 거쳐 AI 직원에게 가고, AI는 자료실을 검색하고 Python 규칙 검사를 거쳐 업무 도구를 호출하며, 도구는 장부에 기록하고, 행정사는 승인과 결과를 장부에 직접 입력하는 구조">
+<defs>
+<marker id="aR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e6261f"/></marker>
+<marker id="aB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--blue)"/></marker>
+<marker id="aA" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ffb400"/></marker>
+<marker id="aK" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--k)"/></marker>
+<marker id="aG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#00a05a"/></marker>
+</defs>
+<g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M166 240H212" stroke="#e6261f" marker-start="url(#aR)" marker-end="url(#aR)"/>
+<path d="M356 240H382" stroke="#e6261f" marker-end="url(#aR)"/>
+<path d="M500 174V114" stroke="#ffb400" marker-start="url(#aA)" marker-end="url(#aA)"/>
+<path d="M636 240H756" style="stroke:var(--blue)" marker-start="url(#aB)" marker-end="url(#aB)"/>
+<path d="M430 306V345H290V382" stroke="#00a05a" marker-end="url(#aG)"/>
+<path d="M520 306V382" style="stroke:var(--blue)" marker-end="url(#aB)"/>
+<path d="M626 433H654" style="stroke:var(--k)" marker-end="url(#aK)"/>
+<path d="M676 63H960V433H868" stroke="#ffb400" marker-end="url(#aA)"/>
+</g>
+<rect x="456" y="338" width="128" height="14" rx="4" style="fill:var(--k)"/>
+<text x="594" y="350" font-size="14" font-weight="700">Python 규칙 검사</text>
+<text x="190" y="226" font-size="13" text-anchor="middle">다국어</text>
+<text x="490" y="150" font-size="13" text-anchor="end">승인 요청</text>
+<text x="510" y="150" font-size="13">지시·검토</text>
+<text x="696" y="228" font-size="13" text-anchor="middle">추론 요청</text>
+<text x="696" y="264" font-size="13" text-anchor="middle" fill="#e6261f" style="fill:#e6261f">개인정보 마스킹</text>
+<text x="360" y="336" font-size="13" text-anchor="middle">검색</text>
+<text x="530" y="374" font-size="13">도구 호출</text>
+<text x="952" y="300" font-size="13" text-anchor="end">승인·결과 입력</text>
+<g stroke-width="5">
+<rect class="st" x="326" y="20" width="348" height="90" rx="14" stroke="#ffb400"/>
+<rect class="st" x="20" y="200" width="146" height="80" rx="14" stroke="#e6261f"/>
+<rect class="st" x="214" y="200" width="142" height="80" rx="14" style="stroke:var(--k)" stroke-width="3"/>
+<rect class="st" x="384" y="176" width="252" height="130" rx="16" style="stroke:var(--blue)" stroke-width="7"/>
+<rect class="st" x="758" y="200" width="180" height="80" rx="14" style="stroke:var(--blue)" stroke-width="3" stroke-dasharray="8 6"/>
+<rect class="st" x="180" y="386" width="214" height="90" rx="14" stroke="#00a05a"/>
+<rect class="st" x="414" y="386" width="212" height="90" rx="14" style="stroke:var(--blue)" stroke-width="3"/>
+<rect class="st" x="656" y="386" width="212" height="90" rx="14" style="stroke:var(--k)"/>
+</g>
+<g text-anchor="middle">
+<text x="500" y="56" font-size="19" font-weight="800">행정사 · 최종 책임자</text>
+<text x="500" y="84" font-size="14">승인함 · 사건보드 · 만료일 · 최종검토</text>
+<text x="93" y="236" font-size="16" font-weight="800">외국인 고객</text>
+<text x="93" y="259" font-size="13">다국어 문자</text>
+<text x="285" y="236" font-size="16" font-weight="800">창구</text>
+<text x="285" y="259" font-size="13">웹채팅 · 추후 카카오</text>
+<text x="510" y="214" font-size="18" font-weight="800">AI 직원 (단일 Agent)</text>
+<text x="510" y="244" font-size="14">고객 모드: 조회·안내 도구</text>
+<text x="510" y="268" font-size="14">직원 모드: 작성·검토 도구</text>
+<text x="848" y="236" font-size="16" font-weight="800">LLM</text>
+<text x="848" y="259" font-size="13">GPT · Claude · Ollama</text>
+<text x="287" y="424" font-size="16" font-weight="800">자료실 (RAG)</text>
+<text x="287" y="448" font-size="13">매뉴얼·법령 · 출처·시행일</text>
+<text x="520" y="424" font-size="16" font-weight="800">업무 도구 (Python)</text>
+<text x="520" y="448" font-size="13">계산 · 검증 · 문서 생성</text>
+<text x="762" y="424" font-size="16" font-weight="800">장부 (SQLite)</text>
+<text x="762" y="448" font-size="13">고객 · 사건 · 결제 · 감사기록</text>
+</g>
+</svg>
+</div>
+<figcaption>AI 직원은 하나입니다. 도구를 호출할 때마다 Python 규칙 검사(상태머신과 권한)를 거칩니다. 승인과 결과는 AI를 거치지 않고 행정사가 장부에 직접 입력합니다. LLM으로 가는 내용에서는 여권번호 같은 고유식별정보를 가립니다. 휴대폰에서는 그림을 옆으로 밀어 보세요.</figcaption>
+</figure>
+</div></div>
+
+<section class="band" id="route"><div class="wrap">
+<h2>사건 하나가 지나는 노선</h2>
+<p>모든 사건은 이 순서로만 움직입니다. 테두리가 굵은 역이 <b>행정사가 개입하는 환승역</b>입니다. 역을 누르면 그 단계에서 누가 무엇을 하는지 볼 수 있습니다. 예시는 베트남 유학생의 시간제취업 허가 사건입니다.</p>
+<ol class="route" id="routeList"></ol>
+<div class="detail" id="detail" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="perm"><div class="wrap two">
+<div>
+<h2>도구 권한 4등급</h2>
+<p>AI에게 주는 도구는 등급별로 나뉩니다. 고객과 대화할 때는 A등급과 일부 C등급만 줍니다. 고객 ID는 로그인 세션에서 Python이 넣으므로, AI를 속여도 다른 사람의 사건은 볼 수 없습니다.</p>
+<p class="mute">D등급은 AI에게 도구 자체를 주지 않습니다. 버튼은 행정사 화면에만 있습니다.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>등급</th><th>예시</th><th>실행 조건</th></tr></thead>
+<tbody>
+<tr><td class="lv" style="color:var(--blue)">A 조회</td><td><code>search_law</code> <code>get_case_status</code> <code>get_fee</code></td><td>AI가 자유롭게 호출</td></tr>
+<tr><td class="lv" style="color:var(--blue)">B 초안</td><td><code>check_eligibility</code> <code>draft_quotation</code> <code>draft_document</code></td><td>실행하되 결과에 "초안" 표시</td></tr>
+<tr><td class="lv">C 상태 변경</td><td><code>request_approval</code> <code>create_case</code> <code>record_payment</code></td><td>Python 규칙 검사를 통과할 때만</td></tr>
+<tr><td class="lv" style="color:#b27d00">D 행정사 전용</td><td>수임 승인 · 결제 확정 · 접수 · 결과 입력</td><td>AI에게 주지 않음</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="privacy"><div class="wrap two">
+<div>
+<h2>개인정보는 세 겹으로 막습니다</h2>
+<p>여권번호와 외국인등록번호는 개인정보보호법상 고유식별정보입니다. 클라우드 LLM을 쓰면 상담 내용이 해외 서버로 전송된다는 점을 설계 처음부터 고려해야 합니다.</p>
+</div>
+<ul class="plain">
+<li><b>저장</b>: 고유식별정보는 DB에 암호화해 저장하고, 고객별 접근만 허용합니다.</li>
+<li><b>전송</b>: LLM으로 보내기 전에 <code>M1234****</code>처럼 가립니다. 민감한 작업은 로컬 LLM(Ollama)으로 처리할 수 있습니다.</li>
+<li><b>기록</b>: 상담을 시작할 때 수집·이용 동의를 받습니다. AI와 사람의 모든 행동을 <code>audit_log</code>에 남깁니다.</li>
+<li><b>표현</b>: "허가됩니다", "100% 보장" 같은 표현은 프롬프트와 출력 검사로 막습니다.</li>
+</ul>
+</div></section>
+
+<section class="band" id="rules"><div class="wrap two">
+<div>
+<h2>업무 분야는 코드가 아니라 규칙 카드</h2>
+<p>체류 매뉴얼은 자주 바뀝니다. 요건을 코드에 직접 쓰면 바뀔 때마다 프로그램을 고쳐야 하므로, 업무 분야마다 YAML 카드 한 장으로 관리합니다. 행정사가 카드만 고치면 요금, 필요 서류, 확인 항목이 함께 바뀝니다.</p>
+<p><code>check_eligibility()</code>는 <b>충족 / 미충족 / 확인 필요</b>만 돌려주고, 근거 문서와 시행일을 함께 표시합니다.</p>
+<p class="mute small">1차 후보: 체류기간 연장 · D-2 시간제취업 · D-10→E-7 · F-6 · F-2/F-5 · 귀화 · 사유서·소명서</p>
+</div>
+<pre><code># knowledge/services/D2_parttime.yaml (가상 예시)
+code: D2_PARTTIME
+name_ko: 유학생 시간제취업 허가
+fee:
+  대행보수: 100000
+  부가세율: 0.1
+  정부수수료: "별도 확인"
+required_inputs: [visa, year, topik, gpa, workplace_type]
+checks:
+  - field: topik
+    rule: "&gt;= 기준등급"
+    source: "체류자격별 안내매뉴얼 (시행일)"
+documents: [여권, 외국인등록증, 표준근로계약서,
+            사업자등록증, 성적증명서, TOPIK,
+            시간제취업확인서]
+escalate_if: [불법체류 이력, 출입국 사범 처분,
+              기준 미달 항목]</code></pre>
+</div></section>
+
+<section class="band" id="files"><div class="wrap two">
+<div>
+<h2>폴더 구조</h2>
+<pre><code>General-Administrative-Agent/
+├─ app.py              Flask 진입점
+├─ agent/
+│  ├─ core.py          Agent 루프 (LLM ↔ 도구)
+│  ├─ llm.py           LLM 교체 계층
+│  ├─ prompts.py       상담 지침·금지 표현
+│  └─ toolsets.py      고객 / 직원 모드 도구
+├─ tools/              law_search · visa_check · fee
+│                      client · case · contract
+│                      payment · document
+│                      schedule · notify
+├─ workflow/
+│  └─ state_machine.py 사건 상태 전이 규칙
+├─ security/           auth · masking · audit_log
+├─ knowledge/          services/*.yaml · manuals/ · forms/
+├─ db/                 schema.sql · migrations/
+├─ web/                templates/client · admin
+└─ tests/              상태머신·수임료·권한</code></pre>
+</div>
+<div>
+<h2>장부(DB) 테이블</h2>
+<p>사건의 현재 상태는 <code>cases</code>에, 누가 언제 상태를 바꿨는지는 <code>case_events</code>에 남습니다.</p>
+<div class="chips">
+<code>clients</code><code>consultations</code><code>cases</code><code>case_events</code><code>approvals</code><code>quotations</code><code>contracts</code><code>payments</code><code>documents</code><code>deadlines</code><code>audit_log</code>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="screens"><div class="wrap two">
+<div>
+<h2>고객 포털</h2>
+<p class="mute">모바일 우선, 고객 언어로 표시</p>
+<ul class="plain">
+<li>다국어 AI 사전상담 채팅</li>
+<li>내 사건 진행상황 (노선 그림 그대로)</li>
+<li>서류 업로드 체크리스트</li>
+<li>견적·계약서 확인과 서명</li>
+<li>유료 행정사 상담 예약 (네이버 엑스퍼트형)</li>
+</ul>
+</div>
+<div>
+<h2>행정사 대시보드</h2>
+<p class="mute">PC 우선, 한국어</p>
+<ul class="plain">
+<li><b>승인함</b>: AI가 올린 수임 요청과 상담 요약</li>
+<li><b>사건보드</b>: 노선의 역별 칸반</li>
+<li><b>만료일 캘린더</b>: 30/60/90일 전 알림 대상</li>
+<li>AI 초안 문서 검토·수정, 상담 기록 검색</li>
+<li>요금표와 규칙 카드 관리</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" id="road"><div class="wrap">
+<h2>개발 순서: 내부 비서를 먼저 만듭니다</h2>
+<p>AI가 고객에게 틀린 안내를 하는 위험 없이 실제 업무에서 먼저 검증하기 위해, 1단계는 행정사 혼자 쓰는 도구로 만듭니다.</p>
+<ol class="road">
+<li class="now"><b>0. 기반</b><span>DB, 상태머신, 규칙 카드 3~5개, 요금표, 테스트</span></li>
+<li><b>1. 내부 비서</b><span>상담 메모 → 요약·요건 검토·서류 목록·견적 초안</span></li>
+<li><b>2. RAG</b><span>매뉴얼·지침 검색, 출처와 시행일 표시</span></li>
+<li><b>3. 고객 창구</b><span>다국어 웹채팅, 승인함 연동</span></li>
+<li><b>4. 수임·결제</b><span>견적 → 승인 → 전자계약 → 입금 확인</span></li>
+<li><b>5. 사후관리</b><span>서식 자동작성, 만료일 알림, 카카오 알림톡</span></li>
+</ol>
+<p class="small mute" style="margin-top:18px">멀티 Agent, LangGraph, n8n은 5단계 이후 필요할 때만 추가합니다.</p>
+</div></section>
+
+<section class="band" id="ask"><div class="wrap">
+<h2>시작 전에 정할 네 가지</h2>
+<ol class="ask">
+<li><b>LLM</b>클라우드(성능), 로컬 Ollama(개인정보), 또는 혼합</li>
+<li><b>첫 업무 분야</b>실제로 수임이 가장 많은 3~5개</li>
+<li><b>주 고객 언어</b>베트남어, 중국어, 영어, 우즈벡어 등</li>
+<li><b>첫 버전 범위</b>0~1단계(내부 비서)부터 시작할지</li>
+</ol>
+</div></section>
+
+<script>
+{
+const S=[
+{n:'문의',w:['AI'],d:'베트남어 메시지 "방학 때 아르바이트를 하고 싶어요"를 받아 상담 세션을 만들고 언어를 감지합니다.',t:['save_consultation'],g:'세션은 연락처 인증 후 고객 ID에 묶입니다.'},
+{n:'상담중',w:['AI'],d:'체류자격(D-2-2), 학년(3), TOPIK(4급), 성적(3.5), 근무처(음식점)를 차례로 묻고 구조화된 데이터로 바꿉니다.',t:['search_law','get_required_docs'],g:'규칙 카드의 필수 항목이 다 모이기 전에는 검토 단계로 넘어가지 않습니다.'},
+{n:'견적발송',w:['AI','Python'],d:'요건을 사전 검토(충족 / 확인 필요)하고 등록된 요금표로 견적을 만듭니다. 대행 보수 100,000원과 부가세 10,000원, 정부 수수료 별도로 나눠 표시합니다.',t:['check_eligibility','get_fee','draft_quotation'],g:'금액은 요금표에서만 나옵니다. AI가 숫자를 만들지 않습니다.'},
+{n:'승인대기',w:['AI','행정사'],h:1,d:'고객이 의뢰하면 AI가 상담 요약과 검토 결과를 붙여 행정사 승인함에 수임 요청을 올립니다.',t:['summarize_consultation','request_approval'],g:'AI는 요청만 할 수 있습니다. 승인 기능은 AI 도구에 없습니다.'},
+{n:'수임승인',w:['행정사'],h:1,d:'행정사가 수임 여부와 업무 범위를 결정합니다. 보완 요청이나 거절도 여기서 합니다.',t:['행정사 화면 버튼'],g:'D등급 기능이라 행정사 계정만 실행할 수 있습니다.'},
+{n:'계약완료',w:['Python','고객'],d:'승인된 범위로 위임계약서를 만들고 고객이 확인·서명합니다. 허가 결과를 보장하지 않는다는 문구가 들어갑니다.',t:['generate_contract'],g:'상태가 수임승인이 아니면 계약서 생성이 거부됩니다.'},
+{n:'입금확인',w:['행정사','Python'],h:1,d:'실제 입금 기록을 확인한 뒤에만 결제완료로 바꾸고 사건번호(IM-2026-001)를 부여합니다.',t:['record_payment','create_case'],g:'"입금했어요"라는 고객의 말만으로는 상태가 바뀌지 않습니다.'},
+{n:'서류수집',w:['AI','Python'],d:'필요 서류 7종을 베트남어 체크리스트로 안내하고 업로드를 받아 누락을 확인합니다.',t:['check_documents','send_notification'],g:'파일은 고객 본인 사건에만 저장됩니다. 고유식별정보는 암호화합니다.'},
+{n:'행정사검토',w:['행정사'],h:1,d:'AI가 공식 서식에 채운 통합신청서와 위임장 초안, 검토보고서를 행정사가 확인하고 고칩니다.',t:['draft_document'],g:'초안 표시가 붙은 문서는 행정사가 확인하기 전에 밖으로 나가지 않습니다.'},
+{n:'접수완료',w:['행정사'],h:1,d:'행정사가 적법한 대행 범위 안에서 출입국에 접수하고 접수번호를 입력합니다.',t:['행정사 입력'],g:'민원 접수는 사람만 합니다.'},
+{n:'심사중',w:['AI'],d:'고객이 진행상황을 물으면 등록된 상태를 조회해 베트남어로 안내합니다.',t:['get_case_status'],g:'고객은 자기 사건만 조회할 수 있습니다. 고객 ID는 세션에서 Python이 넣습니다.'},
+{n:'결과통보',w:['행정사','AI'],h:1,d:'행정사가 실제 결과와 근무조건을 입력하면 AI가 고객 언어로 통보합니다.',t:['send_notification'],g:'행정사가 결과를 입력하기 전에는 통보할 수 없습니다.'},
+{n:'사후관리',w:['Python','AI'],d:'허가기간과 체류 만료일을 등록해 30/60/90일 전에 알리고, 다음 체류 경로(연장, D-10, E-7)를 안내합니다.',t:['add_deadline','send_notification'],g:'알림 발송 기록은 감사 로그에 남습니다.'}
+];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const list=document.getElementById('routeList'),det=document.getElementById('detail');
+let cur=3;
+try{const v=+localStorage.getItem('route-st');if(v>=0&&v<S.length)cur=v}catch(e){}
+list.innerHTML=S.map((s,i)=>`<li class="${s.h?'hub':''}" data-i="${i}"><span class="dot"></span><button type="button" id="st-${i}" aria-pressed="false">${esc(s.n)}</button></li>`).join('');
+function show(i){
+cur=i;
+list.querySelectorAll('li').forEach((li,k)=>{li.classList.toggle('on',k===i);li.querySelector('button').setAttribute('aria-pressed',k===i)});
+const s=S[i];
+det.innerHTML=`<div><h3>${i+1}. ${esc(s.n)}${s.h?' · 행정사 환승역':''}</h3><div>${s.w.map(w=>`<span class="tag t-${esc(w)}">${esc(w)}</span>`).join('')}</div><p>${esc(s.d)}</p></div><div><p class="small mute" style="margin-bottom:6px">호출 도구</p><div class="tools">${s.t.map(t=>`<code>${esc(t)}</code>`).join('')}</div><p class="small mute" style="margin:12px 0 6px">Python 규칙</p><p class="guard">${esc(s.g)}</p></div>`;
+try{localStorage.setItem('route-st',i)}catch(e){}
+}
+list.addEventListener('click',e=>{const li=e.target.closest('li');if(li)show(+li.dataset.i)});
+list.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowDown'){e.preventDefault();show(Math.min(S.length-1,cur+1));document.getElementById('st-'+cur).focus()}if(e.key==='ArrowLeft'||e.key==='ArrowUp'){e.preventDefault();show(Math.max(0,cur-1));document.getElementById('st-'+cur).focus()}});
+show(cur);
+}
+</script>
+</body>
+</html>
