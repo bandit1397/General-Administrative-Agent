@@ -1,8 +1,10 @@
 """1단계 AI 비서: 루프, 도구 권한, 마스킹, 출력 검사."""
+import json
+import pytest
 import inspect
 from types import SimpleNamespace
 
-from agent.core import Assistant
+from agent.core import AI_ACTOR, Assistant
 from agent.llm import ClaudeLLM, LLMReply, ScriptedLLM, parse_content, text_reply, tool_reply
 from agent.toolsets import ADMIN_ONLY_FUNCTIONS, STAFF
 from security.output_guard import check_output
@@ -125,3 +127,54 @@ def test_claude_request_shape():
     assert captured["fallbacks"] == "default" and captured["betas"] == ["server-side-fallback-2026-07-01"]
     assert "thinking" not in captured and "temperature" not in captured
     assert {t["name"] for t in captured["tools"]} == set(STAFF.tools)
+
+
+# ── 웹 신청 건: 기존 사건 이어서 처리 ─────────────────────────────────────
+
+def test_open_case_refuses_duplicate_active_case(conn, ai, minh):
+    from tools import case as case_tool
+    from workflow.state_machine import TransitionError
+    first = case_tool.open_case(conn, ai, minh, "D2_PARTTIME")
+    with pytest.raises(TransitionError, match=first["request_no"]):
+        case_tool.open_case(conn, ai, minh, "D2_PARTTIME")
+    case_tool.open_case(conn, ai, minh, "STAY_EXTENSION")          # 다른 업무는 가능
+
+
+def test_case_detail_tool_reads_web_inquiry_masked(conn):
+    from tools import portal
+    from agent.toolsets import STAFF
+    r = portal.submit_inquiry(conn, name="Lan", phone="010-1234-5678", language="vi", service_code="D2_PARTTIME",
+                              message="방학 알바 희망, 여권 M12345678", consent=True,
+                              transcript=[("client", "알바 돼요?"), ("ai", "시간제취업 허가가 필요합니다.")])
+    text, is_error = STAFF.run(conn, AI_ACTOR, "get_case_detail", {"case_id": r["case_id"]})
+    assert not is_error
+    data = json.loads(text)
+    assert data["client"]["consent_given"] and data["state"] == "문의"
+    assert any("방학 알바" in m["message"] for m in data["conversation"])
+    assert "M12345678" not in text and "1234-5678" not in text
+
+
+def test_ai_continues_existing_web_case_without_duplicate(conn):
+    """스크립트 LLM이 지시대로 get_case_detail → save_intake → 견적 → 승인 요청을 하고, open_case 는 거부되는지."""
+    from tools import portal
+    r = portal.submit_inquiry(conn, name="Lan", phone="010-0000-0000", language="vi", service_code="D2_PARTTIME",
+                              message="방학 알바", consent=True)
+    cid = r["case_id"]
+    llm = ScriptedLLM([
+        tool_reply(("get_case_detail", {"case_id": cid})),
+        tool_reply(("open_case", {"client_id": r["client_id"], "service_code": "D2_PARTTIME"})),   # 실수해도
+        tool_reply(("save_intake", {"case_id": cid, "values": {"visa": "D-2-2", "year": 3}})),
+        tool_reply(("create_quotation", {"case_id": cid})),
+        tool_reply(("request_approval", {"case_id": cid, "summary": "3학년, 방학 근무"})),
+        text_reply("승인함에 올렸습니다."),
+    ])
+    result = Assistant(conn, llm).ask(f"사건 ID {cid} 검토. 3학년 D-2-2. 수임 희망함.")
+    assert [t.name for t in result.tools if t.is_error] == ["open_case"]
+    assert conn.execute("SELECT COUNT(*) FROM cases").fetchone()[0] == 1
+    from tools import case as case_tool
+    assert case_tool.load(conn, cid)["state"] == "승인대기"
+
+
+def test_staff_prompt_has_existing_case_rules():
+    from agent.prompts import STAFF_SYSTEM
+    assert "get_case_detail" in STAFF_SYSTEM and "새 고객·새 사건을 만들면 안 됩니다" in STAFF_SYSTEM

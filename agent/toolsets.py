@@ -15,7 +15,7 @@ from security.masking import mask_text
 from security.roles import Actor, PermissionDenied, Role, require
 from tools import approval, case, contract, document, payment, service_catalog
 from tools.case import NotFound
-from tools.client import create_client
+from tools.client import create_client, get_client
 from tools.fee import get_fee
 from tools.law_search import get_article, search_law
 from tools.visa_check import check_eligibility
@@ -65,6 +65,31 @@ def _register_client(conn, actor, name, consent_confirmed, nationality=None, lan
     return {"client_id": cid}
 
 
+def _case_detail(conn, actor, case_id):
+    """사건 하나의 모든 상담 정보: 고객(가린 값), 신청 내용·대화 기록, 저장된 입력값, 견적, 승인 요청."""
+    from db.database import from_json
+    row = case.load(conn, case_id)
+    status = case.get_case_status(conn, actor, case_id)
+    client = get_client(conn, actor, row["client_id"])
+    msgs = conn.execute("SELECT speaker, message, created_at FROM consultations WHERE case_id = ?"
+                        " ORDER BY id DESC LIMIT 60", (case_id,)).fetchall()
+    quote = contract.latest_quotation(conn, case_id)
+    pending = conn.execute("SELECT id, status, summary FROM approvals WHERE case_id = ? ORDER BY id DESC LIMIT 1",
+                           (case_id,)).fetchone()
+    return {
+        "case_id": row["id"], "request_no": row["request_no"], "case_no": row["case_no"],
+        "service_code": row["service_code"], "state": row["state"],
+        "client": {"client_id": client["id"], "name": client["name"], "nationality": client["nationality"],
+                   "language": client["language"], "consent_given": bool(client["consent_at"])},
+        "intake": from_json(row["intake"]) or {},
+        "conversation": [{"speaker": m["speaker"], "message": m["message"], "at": m["created_at"][:16]}
+                         for m in reversed(msgs)],
+        "quotation_total": quote["total"] if quote else None,
+        "last_approval": dict(pending) if pending else None,
+        "timeline": [s["state"] for s in status["timeline"]],
+    }
+
+
 def _open_cases(conn, actor):
     terminal = tuple(s.value for s in TERMINAL)
     rows = conn.execute(
@@ -102,6 +127,10 @@ STAFF_TOOLS: tuple[Tool, ...] = (
          "견적까지 끝난 사건을 행정사 승인함에 올립니다. summary 에 상담 요약을 2~4문장으로 넣으세요.",
          {"case_id": I, "summary": S}, ("case_id", "summary"),
          lambda conn, actor, case_id, summary: approval.request_approval(conn, actor, case_id, summary)),
+    Tool("get_case_detail", "A",
+         "사건 하나의 상담 내용 전체를 봅니다: 고객(가린 값, 동의 여부), 웹 신청 내용과 고객·AI·행정사 대화 기록,"
+         " 이미 저장된 입력값, 견적, 승인 요청. 사건 번호가 주어지면 가장 먼저 이 도구로 읽습니다.",
+         {"case_id": I}, ("case_id",), _case_detail),
     Tool("get_case_status", "A", "사건의 현재 단계와 이력을 봅니다.", {"case_id": I}, ("case_id",),
          lambda conn, actor, case_id: case.get_case_status(conn, actor, case_id)),
     Tool("check_documents", "A", "사건의 서류 제출 현황을 봅니다.", {"case_id": I}, ("case_id",),

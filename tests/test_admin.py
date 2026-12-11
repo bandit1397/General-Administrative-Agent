@@ -173,7 +173,7 @@ def test_inquiry_prefills_assistant_and_ai_runs_as_ai(env):
     login(client)
     assert "연장하고 싶어요" in client.get("/").get_data(as_text=True)
     page = client.get(f"/assistant?case={r['case_id']}").get_data(as_text=True)
-    assert "연장하고 싶어요" in page
+    assert f"사건 ID {r['case_id']}" in page and "get_case_detail" in page and "새 사건은 만들지 마세요" in page
 
     llm._replies += [tool_reply(("get_case_status", {"case_id": r["case_id"]})), text_reply("검토 초안입니다.")]
     page = post(client, "/assistant", message="사건 검토해 줘. 여권 M12345678").get_data(as_text=True)

@@ -488,10 +488,9 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         elif request.args.get("case"):
             try:
                 row = case_tool.load(g.conn, int(request.args["case"]))
-                first = g.conn.execute("SELECT message FROM consultations WHERE case_id = ? AND speaker = 'client'"
-                                       " ORDER BY id LIMIT 1", (row["id"],)).fetchone()
-                prefill = (f"사건 {row['id']}({row['request_no']}, {row['service_code']}) 웹 상담 신청을 검토해 주세요."
-                           f" 고객 문의: {first[0] if first else '(없음)'}")
+                prefill = (f"사건 ID {row['id']} ({row['request_no']}, {row['service_code']})를 검토해 주세요."
+                           " 신청 내용과 이전 대화는 get_case_detail 로 확인하고, 새 사건은 만들지 마세요.\n"
+                           "상담에서 확인한 내용: ")
             except (ValueError, case_tool.NotFound):
                 pass
         return render_template("admin/assistant.html", log=entry["log"], ai_ready=llm is not None,

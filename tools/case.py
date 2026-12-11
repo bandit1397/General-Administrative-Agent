@@ -80,6 +80,17 @@ def move(conn: sqlite3.Connection, actor: Actor, case_id: int, target: State, no
                      {"from": current.value, "to": target.value, "note": note})
 
 
+# 이 단계까지 온 사건은 끝난 것으로 보고, 같은 업무의 새 사건(예: 다음 연장)을 열 수 있게 합니다.
+CLOSED_STATES = {State.REJECTED.value, State.CANCELLED.value, State.RESULT_NOTIFIED.value, State.AFTERCARE.value}
+
+
+def active_case(conn: sqlite3.Connection, client_id: int, service_code: str) -> sqlite3.Row | None:
+    marks = ",".join("?" * len(CLOSED_STATES))
+    return conn.execute(
+        f"SELECT * FROM cases WHERE client_id = ? AND service_code = ? AND state NOT IN ({marks}) ORDER BY id LIMIT 1",
+        (client_id, service_code, *CLOSED_STATES)).fetchone()
+
+
 # ── 공개 도구 ──────────────────────────────────────────────────────────
 
 def open_case(conn: sqlite3.Connection, actor: Actor, client_id: int, service_code: str) -> dict:
@@ -89,6 +100,11 @@ def open_case(conn: sqlite3.Connection, actor: Actor, client_id: int, service_co
         raise PermissionDenied("다른 고객 명의로 사건을 열 수 없습니다.")
     get_card(service_code)  # 등록된 업무인지 확인
     with conn:
+        dup = active_case(conn, client_id, service_code)
+        if dup is not None:
+            raise TransitionError(
+                f"이 고객에게는 같은 업무의 진행 중 사건 {dup['request_no']}(사건 ID {dup['id']}, {dup['state']})이"
+                " 이미 있습니다. 새 사건을 만들지 말고 그 사건을 이어서 처리하세요.")
         ts = now()
         request_no = _next_no(conn, "REQ", "request_no")
         cur = conn.execute(
