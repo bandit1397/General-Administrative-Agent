@@ -16,7 +16,7 @@ from datetime import date
 from functools import wraps
 from typing import Callable
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
 from agent.core import Assistant
@@ -24,7 +24,7 @@ from agent.llm import LLM
 from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
 from security.roles import Actor, Role
-from tools import approval, case as case_tool, contract, document, payment, portal, schedule, service_catalog
+from tools import approval, case as case_tool, contract, document, files, payment, portal, schedule, service_catalog
 from tools.client import get_client
 from tools.fee import format_won
 from tools.visa_check import check_eligibility
@@ -48,6 +48,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
     app = Flask(__name__)
     configure(app, "gaa_admin")
     app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
+    app.config["MAX_CONTENT_LENGTH"] = files.MAX_BYTES + 512 * 1024
     db_path = db_path or os.environ.get("GAA_DB") or str(DEFAULT_DB_PATH)
     password_hash = password_hash or os.environ.get("GAA_ADMIN_PASSWORD_HASH")
     office = office_name or os.environ.get("GAA_OFFICE_NAME", "○○ 이민행정사 사무실")
@@ -264,6 +265,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
                 "SELECT * FROM payments WHERE case_id = ? ORDER BY id", (case_id,))],
             pay=payment.check_payment(g.conn, admin, case_id),
             docs=document.check_documents(g.conn, admin, case_id),
+            uploads=files.latest_uploads(g.conn, case_id),
             deadlines=[dict(r) for r in g.conn.execute(
                 "SELECT * FROM deadlines WHERE case_id = ? ORDER BY due_date", (case_id,))],
             can_cancel=State.CANCELLED in allowed_next(st, Role.ADMIN),
@@ -321,6 +323,10 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             if action == "confirm":
                 return payment.confirm_payment(g.conn, admin, int(form("payment_id")))
             if action == "doc_submit":
+                f = request.files.get("file")
+                if f is not None and f.filename:
+                    return files.store(g.conn, admin, case_id, form("doc_type"), f.filename,
+                                       f.read(files.MAX_BYTES + 1))
                 return document.submit_document(g.conn, admin, case_id, form("doc_type"))
             if action == "doc_reject":
                 return document.reject_document(g.conn, admin, case_id, form("doc_type"), form("note"))
@@ -367,6 +373,27 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         except ValueError as e:      # int() 변환 오류 등
             flash(str(e), "error")
         return redirect(url_for("case_detail", case_id=case_id) + f"#{action}")
+
+    @app.get("/cases/<int:case_id>/files/<stored>")
+    @login_required
+    def case_file(case_id: int, stored: str):
+        try:
+            data, meta = files.open_file(g.conn, admin, case_id, stored)
+        except (LookupError, case_tool.NotFound, FileNotFoundError):
+            abort(404)
+        resp = Response(data, mimetype=meta["content_type"])
+        disposition = "attachment" if request.args.get("download") else "inline"
+        from urllib.parse import quote
+        resp.headers["Content-Disposition"] = f"{disposition}; filename*=UTF-8''{quote(meta['original_name'] or 'file')}"
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.after_request
+    def _file_sandbox(resp):
+        if request.endpoint == "case_file":
+            resp.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self'; object-src 'self'"
+            resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+        return resp
 
     # ── 기한 ──────────────────────────────────────────────────────────
     @app.get("/deadlines")

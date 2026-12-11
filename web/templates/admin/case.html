@@ -133,15 +133,21 @@
       {% for d in docs['items'] %}
       <tr><td>{{ d.doc_type }}</td>
           <td><span class="tag {% if d.status == 'rejected' %}warn{% elif d.status in ('submitted','accepted') %}good{% endif %}">{{ {'submitted':'제출','accepted':'확인','rejected':'반려'}.get(d.status, d.status) }}</span>
-            {% if d.note %}<span class="muted">{{ d.note }}</span>{% endif %}</td>
+            {% if d.note %}<span class="muted">{{ d.note }}</span>{% endif %}
+            {% set u = uploads.get(d.doc_type) %}
+            {% if u %}<br><a href="{{ url_for('case_file', case_id=s.case_id, stored=u.stored_name) }}" target="_blank" rel="noopener">📎 {{ u.original_name }}</a>
+              <span class="muted small">{{ (u.size / 1024)|round|int }}KB · {{ '고객' if u.actor_role == 'client' else '행정사' }} · {{ u.created_at[:16] }}</span>
+              <a class="small" href="{{ url_for('case_file', case_id=s.case_id, stored=u.stored_name, download=1) }}">내려받기</a>{% endif %}</td>
           <td>
             {% if d.status in ('submitted', 'accepted') %}
               <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='doc_reject') }}" class="inline">{{ token() }}
                 <input type="hidden" name="doc_type" value="{{ d.doc_type }}">
                 <input name="note" placeholder="반려 사유" required maxlength="200"><button class="danger">반려</button></form>
             {% elif st.value == '서류수집' %}
-              <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='doc_submit') }}" class="inline">{{ token() }}
-                <input type="hidden" name="doc_type" value="{{ d.doc_type }}"><button>받음</button></form>
+              <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='doc_submit') }}" class="inline" enctype="multipart/form-data">{{ token() }}
+                <input type="hidden" name="doc_type" value="{{ d.doc_type }}">
+                <input type="file" name="file" accept="application/pdf,image/jpeg,image/png" title="파일(선택): 방문 제출 서류를 스캔해 올리면 함께 보관합니다">
+                <button>받음</button></form>
             {% endif %}
           </td></tr>
       {% endfor %}

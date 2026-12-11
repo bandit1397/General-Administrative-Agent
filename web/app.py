@@ -25,13 +25,14 @@ from db.database import DEFAULT_DB_PATH, connect
 from security import audit_log
 from security.roles import Actor, Role
 from tools import case as case_tool
-from tools import portal, service_catalog
+from tools import document, files, portal, service_catalog
 from web.common import configure
 from web.i18n import LANGS, state_label, t
 
 MAX_MESSAGE = 1500
 HOURLY_LIMIT = 20
 MAX_SESSIONS = 500
+UPLOAD_LIMIT = 30          # 시간당 업로드 수
 
 
 @dataclass
@@ -42,6 +43,7 @@ class Chat:
     assistant: Assistant | None = None
     transcript: list[tuple[str, str]] = field(default_factory=list)
     sent: deque = field(default_factory=deque)
+    uploads: deque = field(default_factory=deque)
 
 
 class ChatStore:
@@ -63,6 +65,7 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
                office_name: str | None = None) -> Flask:
     app = Flask(__name__)
     configure(app, "gaa_client")
+    app.config["MAX_CONTENT_LENGTH"] = files.MAX_BYTES + 512 * 1024
     db_path = db_path or os.environ.get("GAA_DB") or str(DEFAULT_DB_PATH)
     office = office_name or os.environ.get("GAA_OFFICE_NAME", "○○ 이민행정사 사무실")
     store = ChatStore()
@@ -86,7 +89,8 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
         g.conn = connect(db_path)
         if request.method == "POST":
             # CSRF 방지: 우리 화면의 fetch 요청만 받습니다.
-            if request.headers.get("X-Requested-With") != "fetch" or not request.is_json:
+            multipart_ok = request.path == "/api/upload"
+            if request.headers.get("X-Requested-With") != "fetch" or not (request.is_json or multipart_ok):
                 abort(403)
             origin = request.headers.get("Origin")
             if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
@@ -215,6 +219,40 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
             return jsonify(error="login"), 401
         return jsonify(cases=my_cases(c))
 
+    @app.errorhandler(413)
+    def _too_large(_e):
+        return jsonify(error=t(chat().lang)["err_file"]), 413
+
+    @app.post("/api/upload")
+    def api_upload():
+        c = chat()
+        s = t(c.lang)
+        if c.client_id is None:
+            return jsonify(error="login"), 401
+        now_t = time.time()
+        while c.uploads and now_t - c.uploads[0] > 3600:
+            c.uploads.popleft()
+        if len(c.uploads) >= UPLOAD_LIMIT:
+            return jsonify(error=s["err_limit"]), 429
+        f = request.files.get("file")
+        try:
+            case_id = int(request.form.get("case_id", ""))
+        except ValueError:
+            return jsonify(error=s["err_input"]), 400
+        if f is None:
+            return jsonify(error=s["err_file"]), 400
+        c.uploads.append(now_t)
+        actor = Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id)
+        try:
+            files.store(g.conn, actor, case_id, request.form.get("doc_type", ""), f.filename,
+                        f.read(files.MAX_BYTES + 1))
+        except files.FileRejected:
+            return jsonify(error=s["err_file"]), 400
+        except Exception as e:   # 다른 고객 사건, 서류수집 단계가 아님, 필요 서류가 아님 등
+            app.logger.info("upload refused: %s", type(e).__name__)
+            return jsonify(error=s["err_upload"]), 400
+        return jsonify(ok=True, cases=my_cases(c))
+
     def my_cases(c: Chat) -> list[dict]:
         actor = Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id)
         rows = g.conn.execute("SELECT id FROM cases WHERE client_id = ? ORDER BY id", (c.client_id,)).fetchall()
@@ -222,7 +260,14 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
         for r in rows:
             st = case_tool.get_case_status(g.conn, actor, r["id"])
             card = service_catalog.get_card(st["service_code"])
-            out.append({"request_no": st["request_no"], "case_no": st["case_no"],
+            docs = None
+            if st["state"] in ("서류수집", "행정사검토"):
+                ups = files.latest_uploads(g.conn, r["id"])
+                docs = [{"doc_type": d["doc_type"], "status": d["status"], "note": d["note"],
+                         "file": (ups.get(d["doc_type"]) or {}).get("original_name")}
+                        for d in document.check_documents(g.conn, actor, r["id"])["items"]]
+            out.append({"case_id": r["id"], "request_no": st["request_no"], "case_no": st["case_no"],
+                        "can_upload": st["state"] == "서류수집", "docs": docs,
                         "state": state_label(st["state"], c.lang),
                         "service": card.get("name_en") if c.lang != "ko" else card["name_ko"],
                         "timeline": [{"state": state_label(e["state"], c.lang), "at": e["at"][:10]}

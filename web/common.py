@@ -19,9 +19,10 @@ def configure(app: Flask, cookie_name: str) -> None:
 
     @app.after_request
     def _headers(resp):
+        # 화면별로 먼저 정한 값(예: 서류 파일 보기의 sandbox)이 있으면 그대로 둡니다.
         resp.headers["X-Content-Type-Options"] = "nosniff"
-        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers["Referrer-Policy"] = "same-origin"
-        resp.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self'; script-src 'self'; "
-                                                   "img-src 'self' data:; frame-ancestors 'none'")
+        resp.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; "
+                                                           "img-src 'self' data:; frame-ancestors 'none'")
         return resp

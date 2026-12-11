@@ -176,9 +176,88 @@
         ol.appendChild(li);
       });
       div.append(b, st, ol);
+      if (c.docs) div.appendChild(renderDocs(c));
       box.appendChild(div);
     });
     box.hidden = false;
+  }
+
+  const DOC_LABEL = { "미제출": S.doc_missing, submitted: S.doc_submitted, accepted: S.doc_accepted,
+                      rejected: S.doc_rejected };
+
+  function renderDocs(c) {
+    const wrap = document.createElement("div");
+    wrap.className = "docs";
+    const h = document.createElement("h3");
+    h.textContent = S.docs_title;
+    wrap.appendChild(h);
+    if (c.can_upload) {
+      const hint = document.createElement("p");
+      hint.className = "muted small";
+      hint.textContent = S.file_hint;
+      wrap.appendChild(hint);
+    }
+    c.docs.forEach((d) => {
+      const row = document.createElement("div");
+      row.className = "doc " + d.status;
+      const name = document.createElement("span");
+      name.className = "doc-name";
+      name.textContent = d.doc_type;
+      const st = document.createElement("span");
+      st.className = "doc-state";
+      st.textContent = (DOC_LABEL[d.status] || d.status) + (d.note ? ` — ${d.note}` : "")
+        + (d.file && d.status !== "rejected" ? ` · ${d.file}` : "");
+      row.append(name, st);
+      if (c.can_upload && d.status !== "accepted") {
+        const label = document.createElement("label");
+        label.className = "upload";
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "application/pdf,image/jpeg,image/png";
+        const span = document.createElement("span");
+        span.textContent = S.upload;
+        label.append(input, span);
+        input.addEventListener("change", () => uploadDoc(c.case_id, d.doc_type, input, label, row));
+        row.appendChild(label);
+      }
+      wrap.appendChild(row);
+    });
+    return wrap;
+  }
+
+  async function uploadDoc(caseId, docType, input, label, row) {
+    const file = input.files[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("case_id", caseId);
+    fd.append("doc_type", docType);
+    fd.append("file", file);
+    label.classList.add("busy");
+    try {
+      const res = await fetch("/api/upload", { method: "POST", headers: { "X-Requested-With": "fetch" }, body: fd });
+      let json = {};
+      try { json = await res.json(); } catch (e) { json = {}; }
+      if (res.ok) {
+        renderCases(json.cases);
+        if (!$("chat").hidden) addMsg(`${S.upload_ok} (${docType})`, "ai");
+      } else {
+        alertBox(json.error || S.err_file, row);
+      }
+    } catch (e) {
+      alertBox(S.err_generic, row);
+    } finally {
+      label.classList.remove("busy");
+      input.value = "";
+    }
+  }
+
+  function alertBox(text, row) {
+    const p = document.createElement("p");
+    p.className = "error doc-error";
+    p.setAttribute("role", "alert");
+    p.textContent = text;
+    if (row) row.appendChild(p); else $("cases").prepend(p);
+    setTimeout(() => p.remove(), 8000);
   }
 
   if (!$("logout").hidden) showCases();

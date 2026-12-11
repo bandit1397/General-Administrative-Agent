@@ -147,3 +147,17 @@ CREATE TABLE IF NOT EXISTS portal_tokens (
 CREATE INDEX IF NOT EXISTS idx_cases_client ON cases(client_id);
 CREATE INDEX IF NOT EXISTS idx_events_case ON case_events(case_id);
 CREATE INDEX IF NOT EXISTS idx_deadlines_due ON deadlines(due_date);
+
+-- 업로드한 서류 파일. 파일은 암호화해 uploads/ 에 저장하고, 여기에는 정보만 남깁니다.
+CREATE TABLE IF NOT EXISTS uploads (
+    id             INTEGER PRIMARY KEY,
+    case_id        INTEGER NOT NULL REFERENCES cases(id),
+    doc_type       TEXT NOT NULL,
+    stored_name    TEXT NOT NULL UNIQUE,
+    original_name  TEXT,
+    content_type   TEXT NOT NULL,
+    size           INTEGER NOT NULL,
+    sha256         TEXT NOT NULL,
+    actor_role     TEXT NOT NULL,
+    created_at     TEXT NOT NULL
+);
