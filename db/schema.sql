@@ -161,3 +161,21 @@ CREATE TABLE IF NOT EXISTS uploads (
     actor_role     TEXT NOT NULL,
     created_at     TEXT NOT NULL
 );
+
+-- 만료일 알림. 시스템이 초안을 만들고, 행정사가 승인해야 고객에게 보입니다/보냅니다.
+CREATE TABLE IF NOT EXISTS reminders (
+    id           INTEGER PRIMARY KEY,
+    deadline_id  INTEGER NOT NULL REFERENCES deadlines(id),
+    client_id    INTEGER NOT NULL REFERENCES clients(id),
+    bucket       INTEGER NOT NULL,               -- 90 / 60 / 30 (일 전)
+    language     TEXT NOT NULL,
+    body         TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'draft'
+                 CHECK (status IN ('draft', 'approved', 'sent', 'skipped')),
+    decided_by   TEXT,
+    decided_at   TEXT,
+    sent_at      TEXT,
+    sent_via     TEXT,
+    created_at   TEXT NOT NULL,
+    UNIQUE (deadline_id, bucket)
+);

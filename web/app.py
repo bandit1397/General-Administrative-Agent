@@ -25,7 +25,7 @@ from db.database import DEFAULT_DB_PATH, connect
 from security import audit_log
 from security.roles import Actor, Role
 from tools import case as case_tool
-from tools import document, files, portal, service_catalog
+from tools import document, files, portal, reminders, service_catalog
 from web.common import configure
 from web.i18n import LANGS, doc_label, state_label, t
 
@@ -204,7 +204,7 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
             time.sleep(0.5)   # 코드 무작위 대입을 늦춥니다.
             return jsonify(error=t(c.lang)["login_fail"]), 401
         c.client_id, c.assistant = client_id, None
-        return jsonify(ok=True, cases=my_cases(c))
+        return jsonify(ok=True, cases=my_cases(c), notices=notices(c))
 
     @app.post("/api/logout")
     def api_logout():
@@ -217,7 +217,7 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
         c = chat()
         if c.client_id is None:
             return jsonify(error="login"), 401
-        return jsonify(cases=my_cases(c))
+        return jsonify(cases=my_cases(c), notices=notices(c))
 
     @app.errorhandler(413)
     def _too_large(_e):
@@ -251,7 +251,10 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
         except Exception as e:   # 다른 고객 사건, 서류수집 단계가 아님, 필요 서류가 아님 등
             app.logger.info("upload refused: %s", type(e).__name__)
             return jsonify(error=s["err_upload"]), 400
-        return jsonify(ok=True, cases=my_cases(c))
+        return jsonify(ok=True, cases=my_cases(c), notices=notices(c))
+
+    def notices(c: Chat) -> list[dict]:
+        return reminders.for_client(g.conn, Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id))
 
     def my_cases(c: Chat) -> list[dict]:
         actor = Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id)

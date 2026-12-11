@@ -8,6 +8,7 @@
   <a class="stat {% if payments %}hot{% endif %}" href="#payments"><b>{{ payments|length }}</b>입금 확인 대기</a>
   <a class="stat {% if review %}hot{% endif %}" href="#review"><b>{{ review|length }}</b>서류 검토·접수 대기</a>
   <a class="stat" href="{{ url_for('deadlines') }}"><b>{{ deadlines|length }}</b>90일 안 기한</a>
+  <a class="stat {% if reminder_drafts %}hot{% endif %}" href="{{ url_for('reminder_list') }}"><b>{{ reminder_drafts|length }}</b>보낼 만료 알림</a>
 </div>
 
 <section class="card" id="approvals">

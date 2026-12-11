@@ -5,6 +5,7 @@ LANGS = {"ko": "한국어", "en": "English", "vi": "Tiếng Việt", "zh": "中�
 
 T: dict[str, dict[str, str]] = {
     "ko": {
+        "notice_label": "사무실 안내",
         "docs_title": "제출 서류",
         "doc_missing": "미제출",
         "doc_submitted": "제출됨",
@@ -59,6 +60,7 @@ T: dict[str, dict[str, str]] = {
         "sample_note": "업무 기준과 수수료는 행정사 확인 후 확정됩니다.",
     },
     "en": {
+        "notice_label": "Notice from the office",
         "docs_title": "Documents",
         "doc_missing": "Not submitted",
         "doc_submitted": "Submitted",
@@ -113,6 +115,7 @@ T: dict[str, dict[str, str]] = {
         "sample_note": "Requirements and fees are confirmed by the administrative agent.",
     },
     "vi": {
+        "notice_label": "Thông báo từ văn phòng",
         "docs_title": "Giấy tờ cần nộp",
         "doc_missing": "Chưa nộp",
         "doc_submitted": "Đã nộp",
@@ -167,6 +170,7 @@ T: dict[str, dict[str, str]] = {
         "sample_note": "Tiêu chuẩn và phí sẽ được chuyên viên hành chính xác nhận.",
     },
     "zh": {
+        "notice_label": "事务所通知",
         "docs_title": "提交材料",
         "doc_missing": "未提交",
         "doc_submitted": "已提交",

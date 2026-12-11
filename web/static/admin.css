@@ -116,3 +116,6 @@ label.wide { display: grid; }
 .steps li.now { border-color: var(--primary); color: var(--ink); font-weight: 600; }
 .steps li.done { color: var(--good); border-color: var(--good); }
 .steps li.done::after { content: " ✓"; }
+.reminder h2 { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.reminder textarea { font-size: 15px; line-height: 1.6; }
+.row.send { justify-content: flex-start; margin-top: 8px; }

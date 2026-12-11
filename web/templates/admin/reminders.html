@@ -1,0 +1,49 @@
+{% extends "admin/base.html" %}
+{% block title %}만료일 알림{% endblock %}
+{% block body %}
+<h1>만료일 알림</h1>
+<p class="muted">기한 90·60·30일 전이 되면 고객 언어로 안내문 초안이 자동으로 만들어집니다. 내용을 확인·수정해 승인하면 고객 포털에 보이고,
+  '복사'로 카카오톡·문자에 붙여 보낸 뒤 '보냄'으로 기록하세요. 자동 발송은 하지 않습니다.</p>
+<nav class="chips">
+  {% for key, label in labels.items() %}
+    <a class="chip {% if key == status %}on{% endif %}" href="{{ url_for('reminder_list', status=key) }}">{{ label }} <b>{{ counts.get(key, 0) }}</b></a>
+  {% endfor %}
+</nav>
+
+{% for r in items %}
+<section class="card reminder">
+  <h2>{{ r.name }} · {{ r.kind }} · {{ r.due_date }}
+    <span class="tag {% if r.days_left <= 30 %}warn{% endif %}">{{ r.days_left }}일 남음 · {{ r.bucket }}일 알림</span>
+    <span class="tag">{{ r.language }}</span></h2>
+  <p class="muted small">연락처 {{ r.phone or '-' }}{% if r.case_id %} · <a href="{{ url_for('case_detail', case_id=r.case_id) }}">사건 보기</a>{% endif %}
+    {% if r.decided_by %} · {{ labels[r.status] }} {{ r.decided_by }} {{ (r.decided_at or '')[:16] }}{% endif %}
+    {% if r.sent_at %} · 보냄 {{ r.sent_at[:16] }} ({{ r.sent_via }}){% endif %}</p>
+
+  {% if r.status in ('draft', 'approved') %}
+  <form method="post" action="{{ url_for('reminder_action', reminder_id=r.id) }}" class="decide">{{ token() }}
+    <input type="hidden" name="back" value="{{ status }}">
+    <textarea name="body" rows="6" maxlength="2000" id="body-{{ r.id }}">{{ r.body }}</textarea>
+    <div class="row">
+      <button name="action" value="approve" class="primary">{{ '수정 내용 다시 승인' if r.status == 'approved' else '승인' }}</button>
+      {% if r.status == 'draft' %}<button name="action" value="skip">보내지 않음</button>{% endif %}
+    </div>
+  </form>
+  {% else %}
+  <pre class="quote">{{ r.body }}</pre>
+  {% endif %}
+
+  {% if r.status == 'approved' %}
+  <div class="row send">
+    <button type="button" class="copy" data-target="body-{{ r.id }}">복사</button>
+    <form method="post" action="{{ url_for('reminder_action', reminder_id=r.id) }}" class="inline">{{ token() }}
+      <input type="hidden" name="action" value="sent"><input type="hidden" name="back" value="approved">
+      <label>보낸 방법<select name="via"><option>카카오톡</option><option>문자</option><option>전화</option><option>이메일</option><option>기타</option></select></label>
+      <button class="primary">보냄으로 기록</button>
+    </form>
+  </div>
+  {% endif %}
+</section>
+{% else %}
+<p class="card muted">{{ labels[status] }} 상태의 알림이 없습니다.</p>
+{% endfor %}
+{% endblock %}

@@ -17,6 +17,7 @@
     <a href="{{ url_for('approvals') }}" {% if here == 'approvals' %}aria-current="page"{% endif %}>승인함</a>
     <a href="{{ url_for('cases') }}" {% if here in ('cases', 'case_detail') %}aria-current="page"{% endif %}>사건</a>
     <a href="{{ url_for('deadlines') }}" {% if here == 'deadlines' %}aria-current="page"{% endif %}>기한</a>
+    <a href="{{ url_for('reminder_list') }}" {% if here == 'reminder_list' %}aria-current="page"{% endif %}>알림</a>
     <a href="{{ url_for('assistant') }}" {% if here == 'assistant' %}aria-current="page"{% endif %}>AI 직원</a>
     <a href="{{ url_for('audit') }}" {% if here == 'audit' %}aria-current="page"{% endif %}>감사 기록</a>
   </nav>
@@ -29,5 +30,6 @@
   {% endfor %}
   {% block body %}{% endblock %}
 </main>
+<script src="{{ url_for('static', filename='admin.js') }}"></script>
 </body>
 </html>

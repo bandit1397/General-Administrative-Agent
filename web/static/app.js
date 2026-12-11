@@ -129,7 +129,7 @@
     $("login").close();
     e.target.reset();
     setLoggedIn(true);
-    renderCases(r.json.cases);
+    renderCases(r.json.cases, r.json.notices);
     if (!$("chat").hidden) addMsg(S.logged_in, "ai");
   });
 
@@ -146,12 +146,23 @@
 
   async function showCases() {
     const r = await api("/api/my-cases");
-    if (r.ok) renderCases(r.json.cases);
+    if (r.ok) renderCases(r.json.cases, r.json.notices);
   }
 
-  function renderCases(cases) {
+  function renderCases(cases, notices) {
     const box = $("cases");
     box.replaceChildren();
+    (notices || []).forEach((n) => {
+      const div = document.createElement("div");
+      div.className = "notice-msg";
+      div.setAttribute("role", "status");
+      const t = document.createElement("b");
+      t.textContent = S.notice_label;
+      const p = document.createElement("p");
+      p.textContent = n.body;
+      div.append(t, p);
+      box.appendChild(div);
+    });
     const h = document.createElement("h2");
     h.textContent = S.my_cases;
     box.appendChild(h);
@@ -238,7 +249,7 @@
       let json = {};
       try { json = await res.json(); } catch (e) { json = {}; }
       if (res.ok) {
-        renderCases(json.cases);
+        renderCases(json.cases, json.notices);
         if (!$("chat").hidden) addMsg(`${S.upload_ok} (${docLabel})`, "ai");
       } else {
         alertBox(json.error || S.err_file, row);

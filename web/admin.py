@@ -24,7 +24,8 @@ from agent.llm import LLM
 from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
 from security.roles import Actor, Role
-from tools import approval, case as case_tool, contract, document, files, payment, portal, schedule, service_catalog
+from tools import (approval, case as case_tool, contract, document, files, payment, portal, reminders, schedule,
+                   service_catalog)
 from tools.client import get_client
 from tools.fee import format_won
 from tools.visa_check import check_eligibility
@@ -190,6 +191,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
     @login_required
     def dashboard():
         counts = dict(g.conn.execute("SELECT state, COUNT(*) FROM cases GROUP BY state").fetchall())
+        reminders.make_drafts(g.conn, admin, office=office)
         return render_template(
             "admin/dashboard.html",
             inquiries=portal.web_inquiries(g.conn, admin),
@@ -198,6 +200,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             review=cases_in(State.REVIEW),
             waiting=cases_in(State.APPROVED, State.CONTRACTED, State.UNDER_EXAMINATION),
             deadlines=schedule.due_within(g.conn, admin, 90),
+            reminder_drafts=reminders.listing(g.conn, admin, "draft"),
             counts=[(s.value, counts.get(s.value, 0)) for s in State],
         )
 
@@ -394,6 +397,37 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             resp.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self'; object-src 'self'"
             resp.headers["X-Frame-Options"] = "SAMEORIGIN"
         return resp
+
+    # ── 만료일 알림 ───────────────────────────────────────────────────
+    @app.get("/reminders")
+    @login_required
+    def reminder_list():
+        made = reminders.make_drafts(g.conn, admin, office=office)
+        if made:
+            flash(f"새 알림 초안 {made}건을 만들었습니다.", "ok")
+        status = request.args.get("status", "draft")
+        status = status if status in reminders.STATUS_LABEL else "draft"
+        counts = dict(g.conn.execute("SELECT status, COUNT(*) FROM reminders GROUP BY status").fetchall())
+        return render_template("admin/reminders.html", items=reminders.listing(g.conn, admin, status),
+                               status=status, labels=reminders.STATUS_LABEL, counts=counts)
+
+    @app.post("/reminders/<int:reminder_id>")
+    @login_required
+    def reminder_action(reminder_id: int):
+        action = request.form.get("action", "")
+        back = request.form.get("back", "draft")
+        if action == "approve":
+            act(lambda: reminders.approve(g.conn, admin, reminder_id, request.form.get("body", "")),
+                "승인했습니다. 고객 포털에 보이며, '복사'로 문자·카카오톡에 붙여 보낼 수 있습니다.")
+            back = "approved"
+        elif action == "skip":
+            act(lambda: reminders.skip(g.conn, admin, reminder_id), "이 알림은 보내지 않기로 했습니다.")
+        elif action == "sent":
+            act(lambda: reminders.mark_sent(g.conn, admin, reminder_id, request.form.get("via", "")),
+                "보냄으로 기록했습니다.")
+        else:
+            abort(400)
+        return redirect(url_for("reminder_list", status=back if back in reminders.STATUS_LABEL else "draft"))
 
     # ── 기한 ──────────────────────────────────────────────────────────
     @app.get("/deadlines")
