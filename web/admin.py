@@ -104,6 +104,31 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         flash(ok_message, "ok")
         return result if result is not None else True
 
+    def intake_values(card: dict) -> dict:
+        """상담 정보 입력 양식의 값을 업무 카드의 형식(type)에 맞게 바꿉니다. 빈 칸은 건너뜁니다."""
+        out = {}
+        for item in card["required_inputs"]:
+            raw = request.form.get(f"in_{item['field']}", "").strip()
+            if raw == "":
+                continue
+            kind = item["type"]
+            try:
+                if kind == "int":
+                    out[item["field"]] = int(raw.replace(",", ""))
+                elif kind == "float":
+                    out[item["field"]] = float(raw)
+                elif kind == "bool":
+                    if raw not in ("yes", "no"):
+                        continue
+                    out[item["field"]] = raw == "yes"
+                elif kind == "date":
+                    out[item["field"]] = date.fromisoformat(raw).isoformat()
+                else:
+                    out[item["field"]] = raw[:200]
+            except ValueError:
+                raise ValueError(f"'{item['label']}' 값의 형식이 올바르지 않습니다: {raw}")
+        return out
+
     def form(name: str, required: bool = True) -> str:
         v = request.form.get(name, "").strip()
         if required and not v:
@@ -264,6 +289,23 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         recorder = Actor(Role.SYSTEM, f"admin-entry:{admin.actor_id}")   # 행정사가 대신 기록한 고객·시스템 행위
 
         def run():
+            if action == "intake":
+                values = intake_values(service_catalog.get_card(row["service_code"]))
+                if not values:
+                    raise ValueError("입력한 상담 정보가 없습니다.")
+                saved = case_tool.save_intake(g.conn, admin, case_id, values)
+                memo = form("memo", False)
+                if memo:
+                    with g.conn:
+                        g.conn.execute("INSERT INTO consultations (case_id, speaker, message, created_at)"
+                                       " VALUES (?, 'admin', ?, ?)", (case_id, memo[:2000], now()))
+                return saved
+            if action == "quote":
+                return contract.create_quotation(g.conn, admin, case_id)
+            if action == "submit_approval":
+                return approval.request_approval(g.conn, admin, case_id, form("summary")[:1000])
+            if action == "requote":
+                return case_tool.transition(g.conn, admin, case_id, State.CONSULTING, form("note", False) or "견적 다시 하기")
             if action == "contract":
                 return contract.generate_contract(g.conn, admin, case_id, office)
             if action == "sign":
@@ -301,7 +343,10 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
                                              case_id, form("note", False) or None)
             abort(404)
 
-        labels = {"contract": "계약서를 만들었습니다.", "sign": "서명 완료로 기록했습니다.",
+        labels = {"intake": "상담 정보를 저장했습니다.", "quote": "견적을 만들었습니다.",
+                  "submit_approval": "승인함에 올렸습니다. 승인함에서 수임 여부를 결정하세요.",
+                  "requote": "상담중 단계로 되돌렸습니다. 상담 정보를 고친 뒤 견적을 다시 만드세요.",
+                  "contract": "계약서를 만들었습니다.", "sign": "서명 완료로 기록했습니다.",
                   "payment": "입금 내역을 기록했습니다. 통장 확인 후 '입금 확인'을 누르세요.",
                   "confirm": "입금을 확인했습니다. 사건번호가 붙고 서류수집 단계로 넘어갑니다.",
                   "doc_submit": "서류를 받음으로 기록했습니다.", "doc_reject": "서류를 반려했습니다.",

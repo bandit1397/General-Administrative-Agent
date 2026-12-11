@@ -198,3 +198,52 @@ def test_case_search_and_404(env):
     assert "Nguyen" in client.get("/cases?q=Nguy").get_data(as_text=True)
     assert "Nguyen" not in client.get("/cases?state=취소").get_data(as_text=True)
     assert client.get("/cases/999").status_code == 404
+
+
+def test_admin_can_run_consultation_without_ai(env):
+    """AI 없이 행정사가 웹 신청 건을 상담 → 견적 → 승인함 → 승인까지 직접 진행."""
+    client, db, llm = env
+    conn = connect(db)
+    r = portal.submit_inquiry(conn, name="Lan", phone="010-0000-0000", language="vi", service_code="D2_PARTTIME",
+                              message="방학 아르바이트", consent=True)
+    base = f"/cases/{r['case_id']}"
+    login(client)
+    page = client.get(base).get_data(as_text=True)
+    assert "상담 정보 저장" in page and "TOPIK 급수" in page
+
+    assert "입력한 상담 정보가 없습니다" in post(client, f"{base}/intake").get_data(as_text=True)
+    assert "형식이 올바르지 않습니다" in post(client, f"{base}/intake", in_year="삼").get_data(as_text=True)
+    post(client, f"{base}/intake", in_visa="D-2-2", in_year="3", in_topik="4", memo="전화 상담")
+    row = case.load(conn, r["case_id"])
+    assert row["state"] == "상담중" and '"topik": 4' in row["intake"]
+    page = post(client, f"{base}/intake", in_gpa="3.5", in_workplace_type="음식점").get_data(as_text=True)
+    assert "견적 만들기" in page and '"visa": "D-2-2"' in case.load(conn, r["case_id"])["intake"]
+
+    post(client, f"{base}/quote")
+    assert case.load(conn, r["case_id"])["state"] == "견적발송"
+    post(client, f"{base}/requote")                       # 되돌렸다가 다시 견적
+    assert case.load(conn, r["case_id"])["state"] == "상담중"
+    post(client, f"{base}/quote")
+    assert "값을 입력하세요" in post(client, f"{base}/submit_approval", summary="").get_data(as_text=True)
+    post(client, f"{base}/submit_approval", summary="3학년, TOPIK 4급, 음식점")
+    assert case.load(conn, r["case_id"])["state"] == "승인대기"
+    ap_id = conn.execute("SELECT id FROM approvals").fetchone()[0]
+    post(client, f"/approvals/{ap_id}", decision="approve")
+    assert case.load(conn, r["case_id"])["state"] == "수임승인"
+
+    assert llm.calls == []                                # AI는 한 번도 호출되지 않음
+    events = conn.execute("SELECT actor_role FROM case_events WHERE case_id = ? AND from_state IS NOT NULL",
+                          (r["case_id"],)).fetchall()
+    assert {e[0] for e in events} == {"admin"}
+    assert "전화 상담" in client.get(base).get_data(as_text=True)
+
+
+def test_bool_and_date_inputs(env):
+    client, db, _ = env
+    conn = connect(db)
+    r = portal.submit_inquiry(conn, name="W", phone="010-0000-0000", language="zh", service_code="STAY_EXTENSION",
+                              message="연장", consent=True)
+    login(client)
+    post(client, f"/cases/{r['case_id']}/intake", in_visa="D-2", in_expiry_date="2027-03-01", in_purpose_continues="yes")
+    intake = case.load(conn, r["case_id"])["intake"]
+    assert '"expiry_date": "2027-03-01"' in intake and '"purpose_continues": true' in intake

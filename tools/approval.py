@@ -1,6 +1,7 @@
 """행정사 승인 요청과 결정.
 
 AI는 request_approval 만 할 수 있습니다. decide 는 행정사(D등급) 전용입니다.
+AI 없이 행정사가 직접 상담한 경우에는 행정사도 request_approval 로 승인함에 올릴 수 있습니다.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ DECISIONS = {"approve": ("approved", State.APPROVED),
 
 def request_approval(conn: sqlite3.Connection, actor: Actor, case_id: int, summary: str) -> dict:
     """견적까지 끝난 사건을 행정사 승인함에 올립니다. 요건 검토 결과를 함께 붙입니다."""
-    require(actor, Role.AI, Role.SYSTEM)
+    require(actor, Role.AI, Role.SYSTEM, Role.ADMIN)
     if not summary.strip():
         raise ValueError("상담 요약이 비어 있습니다.")
     with conn:

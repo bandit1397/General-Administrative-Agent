@@ -36,10 +36,11 @@ A, S, C, AD = Role.AI, Role.SYSTEM, Role.CLIENT, Role.ADMIN
 
 # (현재 상태, 다음 상태) -> 이동을 실행할 수 있는 역할
 TRANSITIONS: dict[tuple[State, State], frozenset[Role]] = {
-    (State.INQUIRY, State.CONSULTING): frozenset({A, S}),
-    (State.CONSULTING, State.QUOTED): frozenset({A, S}),
-    (State.QUOTED, State.APPROVAL_PENDING): frozenset({A, S, C}),
-    (State.QUOTED, State.CONSULTING): frozenset({A, S}),               # 고객이 추가 질문
+    # 상담·견적·승인 요청은 AI 직원이 준비하지만, AI 없이 행정사가 직접 진행할 수도 있습니다.
+    (State.INQUIRY, State.CONSULTING): frozenset({A, S, AD}),
+    (State.CONSULTING, State.QUOTED): frozenset({A, S, AD}),
+    (State.QUOTED, State.APPROVAL_PENDING): frozenset({A, S, C, AD}),
+    (State.QUOTED, State.CONSULTING): frozenset({A, S, AD}),           # 고객 추가 질문·견적 다시 하기
     # 행정사 환승역: 승인 · 보완요청 · 거절
     (State.APPROVAL_PENDING, State.APPROVED): frozenset({AD}),
     (State.APPROVAL_PENDING, State.CONSULTING): frozenset({AD}),

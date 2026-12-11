@@ -104,3 +104,15 @@ pre, .pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margi
 .chat { display: grid; gap: 10px; }
 .chat form { display: grid; gap: 8px; }
 .decide .row { justify-content: flex-start; }
+h3 { font-size: 15px; margin: 14px 0 8px; }
+.intake { display: grid; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.fields label { display: grid; }
+label.wide { display: grid; }
+.intake button { justify-self: start; }
+.steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 8px; counter-reset: s; }
+.steps li { counter-increment: s; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.steps li::before { content: counter(s) ". "; }
+.steps li.now { border-color: var(--primary); color: var(--ink); font-weight: 600; }
+.steps li.done { color: var(--good); border-color: var(--good); }
+.steps li.done::after { content: " ✓"; }
