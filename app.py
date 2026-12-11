@@ -16,6 +16,17 @@ import sys
 from web.app import create_app
 
 
+# 데모 전용: 고객 창구와 관리 화면이 같은 DB·같은 키를 써서 서로의 데이터를 볼 수 있게 합니다.
+# 이 키는 공개되어 있으므로 실제 고객 정보에는 절대 쓰지 마세요(실제 운영은 GAA_SECRET_KEY 사용).
+DEMO_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "db", "demo.db")
+DEMO_KEY = "Z2FhLWRlbW8tb25seS1rZXktbm90LWZvci1yZWFsISE="
+
+
+def prepare_demo() -> str:
+    os.environ.setdefault("GAA_SECRET_KEY", DEMO_KEY)
+    return DEMO_DB
+
+
 def demo_llm_factory():
     """API 없이 화면을 확인하기 위한 가짜 AI: 질문에 정해진 안내를 돌려줍니다."""
     from agent.llm import LLMReply, parse_content
@@ -36,12 +47,9 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=5000)
     args = ap.parse_args()
+    db = prepare_demo() if args.demo else None
     if not os.environ.get("GAA_SECRET_KEY"):
-        if not args.demo:
-            sys.exit("환경변수 GAA_SECRET_KEY 가 필요합니다. README 의 '실행'을 참고하세요.")
-        from cryptography.fernet import Fernet
-        os.environ["GAA_SECRET_KEY"] = Fernet.generate_key().decode()   # 데모 전용 임시 키
-    db = os.path.join(os.path.dirname(__file__), "db", "demo.db") if args.demo else None
+        sys.exit("환경변수 GAA_SECRET_KEY 가 필요합니다. README 의 '실행'을 참고하세요.")
     app = create_app(db_path=db, llm_factory=demo_llm_factory if args.demo else None)
     app.run(host=args.host, port=args.port, debug=False)
 

@@ -2,7 +2,7 @@
 
   .venv/Scripts/python admin.py --set-password    # 비밀번호 해시 만들기 (처음 한 번)
   .venv/Scripts/python admin.py                   # http://127.0.0.1:5001
-  .venv/Scripts/python admin.py --demo            # 가상 데이터로 화면만 확인 (비밀번호: demo)
+  .venv/Scripts/python admin.py --demo            # 가상 데이터로 화면 확인 (비밀번호: demo, 고객 창구 데모와 같은 DB)
 
 필요한 환경변수: GAA_SECRET_KEY, GAA_ADMIN_PASSWORD_HASH.
 선택: GAA_ADMIN_ID(감사 기록에 남을 행정사 이름), GAA_OFFICE_NAME, GAA_DB, GAA_FLASK_SECRET.
@@ -29,8 +29,8 @@ def seed_demo(db_path: str) -> None:
     from tools.client import create_client
 
     conn = connect(db_path)
-    if conn.execute("SELECT COUNT(*) FROM cases").fetchone()[0]:
-        return
+    if conn.execute("SELECT COUNT(*) FROM clients WHERE name = 'Nguyen Van Minh'").fetchone()[0]:
+        return   # 이미 예시 사건이 있음
     ai = Actor(Role.AI, "agent")
     portal.submit_inquiry(conn, name="Tran Thi Lan", phone="010-0000-0001", language="vi",
                           service_code="STAY_EXTENSION", nationality="Vietnam",
@@ -77,12 +77,9 @@ def main() -> None:
 
     from web.admin import create_admin_app
     if args.demo:
-        if not os.environ.get("GAA_SECRET_KEY"):
-            from cryptography.fernet import Fernet
-            os.environ["GAA_SECRET_KEY"] = Fernet.generate_key().decode()   # 데모 전용 임시 키
-        db = os.path.join(os.path.dirname(os.path.abspath(__file__)), "db", "admin_demo.db")
+        from app import demo_llm_factory, prepare_demo
+        db = prepare_demo()          # 고객 창구 데모와 같은 DB를 씁니다
         seed_demo(db)
-        from app import demo_llm_factory
         app = create_admin_app(db_path=db, password_hash=generate_password_hash("demo"),
                                llm_factory=demo_llm_factory, admin_id="데모 행정사")
     else:
