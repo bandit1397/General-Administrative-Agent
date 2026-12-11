@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ s.title }} · {{ office }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <strong>{{ office }}</strong>
+    <span>{{ s.title }}</span>
+  </div>
+  <nav class="langs" aria-label="Language">
+    {% for code, label in langs.items() %}
+      <a href="?lang={{ code }}" {% if code == lang %}aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</header>
+
+<main class="wrap">
+  <p class="sub">{{ s.subtitle }}</p>
+
+  <section id="notice" class="card notice" {% if acknowledged %}hidden{% endif %}>
+    <h1>{{ s.notice_title }}</h1>
+    <ul>
+      <li>{{ s.notice_1 }}</li>
+      <li>{{ s.notice_2 }}</li>
+      <li>{{ s.notice_3 }}</li>
+    </ul>
+    <label class="check"><input type="checkbox" id="ack"> {{ s.notice_ack }}</label>
+    <button id="start" class="primary" disabled>{{ s.start }}</button>
+  </section>
+
+  <section id="chat" class="card chat" {% if not acknowledged %}hidden{% endif %}>
+    <div id="log" class="log" aria-live="polite">
+      <div class="msg ai">{{ s.welcome }}</div>
+    </div>
+    <form id="ask" class="ask">
+      <textarea id="q" rows="2" maxlength="1500" placeholder="{{ s.placeholder }}" required></textarea>
+      <button class="primary" id="send">{{ s.send }}</button>
+    </form>
+  </section>
+
+  <div class="actions">
+    <button id="open-apply" class="accent">{{ s.apply }}</button>
+    <button id="open-login" {% if logged_in %}hidden{% endif %}>{{ s.my_cases }}</button>
+    <button id="logout" {% if not logged_in %}hidden{% endif %}>{{ s.logout }}</button>
+  </div>
+
+  <section id="cases" class="card cases" hidden></section>
+</main>
+
+<dialog id="apply">
+  <form id="apply-form" method="dialog">
+    <h2>{{ s.form_title }}</h2>
+    <p class="muted">{{ s.form_desc }}</p>
+    <label>{{ s.name }}<input name="name" required maxlength="100" autocomplete="name"></label>
+    <label>{{ s.phone }}<input name="phone" required maxlength="30" inputmode="tel" autocomplete="tel"></label>
+    <label>{{ s.nationality }}<input name="nationality" maxlength="50" autocomplete="country-name"></label>
+    <label>{{ s.service }}<select name="service_code" id="service" required></select></label>
+    <label>{{ s.message }}<textarea name="message" rows="3" maxlength="2000"></textarea></label>
+    <p class="muted small">{{ s.notice_3 }}</p>
+    <label class="check"><input type="checkbox" name="consent" required> {{ s.consent }}</label>
+    <p class="error" id="apply-error" hidden></p>
+    <div class="row">
+      <button type="button" class="close">{{ s.cancel }}</button>
+      <button type="submit" class="primary">{{ s.submit }}</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="done">
+  <h2>{{ s.done_title }}</h2>
+  <p class="muted">{{ s.done_desc }}</p>
+  <dl class="codes">
+    <dt>{{ s.request_no }}</dt><dd id="done-req"></dd>
+    <dt>{{ s.access_code }}</dt><dd id="done-code" class="code"></dd>
+  </dl>
+  <div class="row"><button type="button" class="close primary">{{ s.cancel }}</button></div>
+</dialog>
+
+<dialog id="login">
+  <form id="login-form" method="dialog">
+    <h2>{{ s.login_title }}</h2>
+    <p class="muted">{{ s.login_desc }}</p>
+    <label>{{ s.code }}<input name="code" required maxlength="20" autocomplete="off" placeholder="ABCD-EFGH-JKLM"></label>
+    <p class="error" id="login-error" hidden></p>
+    <div class="row">
+      <button type="button" class="close">{{ s.cancel }}</button>
+      <button type="submit" class="primary">{{ s.login }}</button>
+    </div>
+  </form>
+</dialog>
+
+<script id="i18n" type="application/json">{{ s | tojson }}</script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

@@ -25,7 +25,7 @@ from agent.llm import ScriptedLLM, text_reply, tool_reply  # noqa: E402
 from db.database import DEFAULT_DB_PATH, connect  # noqa: E402
 from security.crypto import ENV_KEY  # noqa: E402
 from security.roles import Actor, Role  # noqa: E402
-from tools import approval, case  # noqa: E402
+from tools import approval, case, portal  # noqa: E402
 from tools.fee import format_won  # noqa: E402
 
 HELP = """\
@@ -35,6 +35,8 @@ HELP = """\
   /revise <번호> <메모>       보완 요청 (상담중으로 되돌림)
   /reject <번호> <메모>       수임 거절
   /cases                     진행 중 사건 목록
+  /inquiries                 웹으로 들어온 새 상담 신청
+  /token <고객ID>            고객 포털 접속 코드 재발급 (이전 코드는 폐기)
   /case <사건ID>             사건 이력 보기
   /new                       새 대화 시작 (AI 기억 지우기)
   /help  /quit
@@ -92,6 +94,16 @@ def handle_command(line: str, conn, admin: Actor, bot: Assistant) -> bool:
             print(f"  {s['request_no']} {s['case_no'] or ''} · {s['state']}")
             for t in s["timeline"]:
                 print(f"    {t['at']}  {t['state']:<6} {t['actor_role']:<7} {t['note'] or ''}")
+        elif cmd == "/inquiries":
+            items = portal.web_inquiries(conn, admin)
+            for r in items:
+                print(f"  사건 {r['case_id']:>3}  {r['request_no']}  {r['name']} ({r['language']}, {r['phone']})"
+                      f"  {r['service_code']}\n        {(r['first_message'] or '')[:120]}")
+            if not items:
+                print("  새 상담 신청이 없습니다.")
+        elif cmd == "/token" and len(parts) > 1:
+            code = portal.issue_token(conn, admin, int(parts[1]))
+            print(f"  새 접속 코드: {code}  (고객에게 전달하세요. 다시 볼 수 없습니다)")
         elif cmd == "/new":
             bot.reset()
             print("  새 대화를 시작합니다.")

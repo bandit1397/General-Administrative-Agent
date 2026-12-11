@@ -53,6 +53,24 @@ AI가 `search_law`(검색)와 `get_article`(조문 전문) 도구로 법령을 �
 - 규칙 카드에 실제 정부 수수료(시행규칙 제72조)와 근거 조문을 넣었고, 인용한 조문·시행일이 실제 법령과 맞는지 테스트로 검사합니다.
 - 체류자격별 세부 기준(TOPIK, 허용 시간 등)이 있는 법무부 '체류자격별 통합 안내 매뉴얼'은 아직 들어 있지 않습니다. 자세한 내용은 [`knowledge/README.md`](knowledge/README.md)를 보세요.
 
+### 3단계: 다국어 고객 창구 (완료)
+
+고객이 웹에서 AI와 상담하고, 상담 신청을 하고, 자기 사건 진행상황을 조회합니다. 화면 언어: 한국어·English·Tiếng Việt·中文 (AI 답변은 고객이 쓰는 언어로).
+
+| 구성 | 파일 | 내용 |
+|---|---|---|
+| 웹 서버 | `web/app.py`, `app.py` | Flask. 상담 채팅, 상담 신청, 접속 코드 로그인 |
+| 화면 | `web/templates/`, `web/static/` | 모바일 대응, 다크 모드, 화면 문구 번역(`web/i18n.py`) |
+| 고객 도구 | `agent/toolsets.py` | 방문자: 업무·서류·요금·법령 안내만. 로그인 고객: 본인 사건 조회만 추가 |
+| 접수·코드 | `tools/portal.py` | 상담 신청 → 고객·사건(문의 단계) 생성, 접속 코드 발급(해시만 저장) |
+
+- 고객 쪽 AI에는 쓰기 도구가 하나도 없습니다. 고객 등록은 동의 체크가 있는 신청 양식으로만 됩니다.
+- 상담 시작 전 안내(허가 보장 아님, 대화가 국외 AI 서비스로 전송됨, 고유식별번호 입력 금지)에 동의해야 합니다.
+- 대화는 마스킹한 뒤 AI에 보내고, 신청 때 함께 저장하는 대화 기록도 마스킹합니다. 보장 표현이 나오면 안내 문구를 붙이고 감사 로그에 남깁니다.
+- 시간당 질문 20개 제한, CSRF·클릭재킹 방지 헤더, 잘못된 코드 입력 지연.
+- 내부 비서에서 `/inquiries`(새 웹 신청 보기), `/token <고객ID>`(접속 코드 재발급)를 쓸 수 있습니다.
+- 베트남어·중국어 화면 문구는 원어민 검수가 필요합니다.
+
 ## 실행
 
 ```bash
@@ -62,6 +80,7 @@ python -m venv .venv
 .venv/Scripts/python scripts/demo_stage0.py               # 0단계: 업무 엔진 데모
 .venv/Scripts/python scripts/assistant.py --demo          # 1단계: 가짜 LLM으로 연결 시연 (API 불필요)
 .venv/Scripts/python scripts/update_laws.py --check        # 2단계: 법령 개정 여부 확인
+.venv/Scripts/python app.py --demo                        # 3단계: 고객 창구 화면 (가짜 AI, http://127.0.0.1:5000)
 ```
 
 ### 실제 Claude로 내부 비서 실행
@@ -81,6 +100,14 @@ python -m venv .venv
    ```bash
    .venv/Scripts/python scripts/assistant.py
    ```
+
+### 실제 Claude로 고객 창구 실행
+
+위 1·2단계 설정 후 `.venv/Scripts/python app.py` 로 실행합니다(http://127.0.0.1:5000).
+- `GAA_FLASK_SECRET`: 로그인 세션 서명 키. 없으면 재시작할 때마다 고객 로그인이 풀립니다.
+- `GAA_OFFICE_NAME`: 화면에 보일 사무소 이름.
+- 인터넷에 공개하려면 HTTPS 리버스 프록시 뒤에서 실행하고 `GAA_HTTPS=1` 을 설정하세요. 대화는 서버 메모리에 있으므로 프로세스 하나로 운영합니다.
+- 공개 전에 개인정보 처리방침(국외 이전 포함)과 신청 양식 동의 문구를 사무소 기준으로 확정하세요.
 
 > Claude API 사용량만큼 요금이 발생합니다. 클라우드 LLM을 쓰면 상담 내용(가린 뒤)이 Anthropic 서버로 전송되므로,
 > 고객 개인정보 처리방침에 국외 이전 내용을 반영해야 합니다. 로컬 LLM(예: Ollama)이 필요하면

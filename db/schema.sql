@@ -134,6 +134,16 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at  TEXT NOT NULL
 );
 
+-- 고객 포털 접속 코드. 원문 코드는 저장하지 않고 해시만 저장합니다.
+CREATE TABLE IF NOT EXISTS portal_tokens (
+    id           INTEGER PRIMARY KEY,
+    client_id    INTEGER NOT NULL REFERENCES clients(id),
+    token_hash   TEXT NOT NULL UNIQUE,
+    created_by   TEXT,
+    created_at   TEXT NOT NULL,
+    revoked_at   TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_cases_client ON cases(client_id);
 CREATE INDEX IF NOT EXISTS idx_events_case ON case_events(case_id);
 CREATE INDEX IF NOT EXISTS idx_deadlines_due ON deadlines(due_date);

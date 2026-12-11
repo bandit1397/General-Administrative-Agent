@@ -1,0 +1,246 @@
+"""3단계: 고객 창구 (Flask 웹).
+
+- 방문자: 일반 안내 AI 채팅 (VISITOR 도구만)
+- 접속 코드로 로그인한 고객: 자기 사건 조회까지 (CLIENT 도구, 고객 본인으로 권한 제한)
+- 상담 신청: 웹 양식 + 동의 체크박스로만 접수 (AI는 고객을 등록할 수 없음)
+
+AI 대화 기록은 서버 메모리에만 둡니다(사무실 한 대에서 프로세스 하나로 운영하는 것을 전제로 함).
+"""
+from __future__ import annotations
+
+import os
+import secrets
+import time
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
+from typing import Callable
+
+from flask import Flask, abort, g, jsonify, render_template, request, session
+
+from agent.core import AI_ACTOR, Assistant
+from agent.llm import LLM
+from agent.prompts import CUSTOMER_SYSTEM
+from agent.toolsets import CLIENT, VISITOR
+from db.database import DEFAULT_DB_PATH, connect
+from security import audit_log
+from security.roles import Actor, Role
+from tools import case as case_tool
+from tools import portal, service_catalog
+from web.i18n import LANGS, state_label, t
+
+MAX_MESSAGE = 1500
+HOURLY_LIMIT = 20
+MAX_SESSIONS = 500
+
+
+@dataclass
+class Chat:
+    lang: str = "ko"
+    acknowledged: bool = False
+    client_id: int | None = None
+    assistant: Assistant | None = None
+    transcript: list[tuple[str, str]] = field(default_factory=list)
+    sent: deque = field(default_factory=deque)
+
+
+class ChatStore:
+    """세션별 대화. 오래된 것부터 지웁니다."""
+
+    def __init__(self, limit: int = MAX_SESSIONS):
+        self.limit = limit
+        self.items: OrderedDict[str, Chat] = OrderedDict()
+
+    def get(self, sid: str) -> Chat:
+        chat = self.items.pop(sid, None) or Chat()
+        self.items[sid] = chat
+        while len(self.items) > self.limit:
+            self.items.popitem(last=False)
+        return chat
+
+
+def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None = None,
+               office_name: str | None = None) -> Flask:
+    app = Flask(__name__)
+    app.secret_key = os.environ.get("GAA_FLASK_SECRET") or secrets.token_hex(32)
+    app.config.update(
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("GAA_HTTPS") == "1",
+        MAX_CONTENT_LENGTH=64 * 1024,
+    )
+    db_path = db_path or os.environ.get("GAA_DB") or str(DEFAULT_DB_PATH)
+    office = office_name or os.environ.get("GAA_OFFICE_NAME", "○○ 이민행정사 사무실")
+    store = ChatStore()
+    state = {"llm": None, "llm_error": None}
+
+    def get_llm() -> LLM | None:
+        if state["llm"] is None and state["llm_error"] is None:
+            try:
+                if llm_factory is not None:
+                    state["llm"] = llm_factory()
+                else:
+                    from agent.llm import ClaudeLLM
+                    state["llm"] = ClaudeLLM()
+            except Exception as e:  # 자격 증명이 없으면 AI 없이 양식만 운영
+                state["llm_error"] = str(e)
+        return state["llm"]
+
+    # ── 요청 공통 ──────────────────────────────────────────────────────
+    @app.before_request
+    def _before():
+        g.conn = connect(db_path)
+        if request.method == "POST":
+            # CSRF 방지: 우리 화면의 fetch 요청만 받습니다.
+            if request.headers.get("X-Requested-With") != "fetch" or not request.is_json:
+                abort(403)
+            origin = request.headers.get("Origin")
+            if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+                abort(403)
+        if "sid" not in session:
+            session["sid"] = secrets.token_urlsafe(24)
+
+    @app.teardown_request
+    def _teardown(_exc):
+        conn = g.pop("conn", None)
+        if conn is not None:
+            conn.close()
+
+    @app.after_request
+    def _headers(resp):
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "same-origin"
+        resp.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self'; script-src 'self'; "
+                                                   "img-src 'self' data:; frame-ancestors 'none'")
+        return resp
+
+    def chat() -> Chat:
+        return store.get(session["sid"])
+
+    def assistant_for(c: Chat) -> Assistant | None:
+        llm = get_llm()
+        if llm is None:
+            return None
+        if c.assistant is None:
+            if c.client_id is not None:
+                actor = Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id)
+                c.assistant = Assistant(g.conn, llm, CLIENT, CUSTOMER_SYSTEM, actor, max_steps=8)
+            else:
+                c.assistant = Assistant(g.conn, llm, VISITOR, CUSTOMER_SYSTEM, AI_ACTOR, max_steps=8)
+        c.assistant.conn = g.conn
+        return c.assistant
+
+    def body() -> dict:
+        return request.get_json(silent=True) or {}
+
+    # ── 화면 ──────────────────────────────────────────────────────────
+    @app.get("/")
+    def index():
+        c = chat()
+        lang = request.args.get("lang") or c.lang
+        c.lang = lang if lang in LANGS else "ko"
+        return render_template("index.html", s=t(c.lang), lang=c.lang, langs=LANGS, office=office,
+                               acknowledged=c.acknowledged, logged_in=c.client_id is not None)
+
+    # ── API ──────────────────────────────────────────────────────────
+    @app.post("/api/start")
+    def api_start():
+        c = chat()
+        if body().get("ack") is not True:
+            return jsonify(error=t(c.lang)["err_ack"]), 400
+        c.acknowledged = True
+        return jsonify(ok=True, ai=get_llm() is not None)
+
+    @app.post("/api/chat")
+    def api_chat():
+        c = chat()
+        s = t(c.lang)
+        if not c.acknowledged:
+            return jsonify(error=s["err_ack"]), 400
+        text = str(body().get("message", "")).strip()
+        if not text or len(text) > MAX_MESSAGE:
+            return jsonify(error=s["err_input"]), 400
+        now = time.time()
+        while c.sent and now - c.sent[0] > 3600:
+            c.sent.popleft()
+        if len(c.sent) >= HOURLY_LIMIT:
+            return jsonify(error=s["err_limit"]), 429
+        bot = assistant_for(c)
+        if bot is None:
+            return jsonify(reply=s["ai_off"], ai=False)
+        c.sent.append(now)
+        try:
+            result = bot.ask(f"(UI language: {c.lang})\n{text}")
+        except Exception as e:  # API 오류 등: 대화를 새로 시작하고 일반 안내
+            app.logger.warning("chat error: %s", type(e).__name__)
+            c.assistant = None
+            return jsonify(error=s["err_generic"]), 502
+        if result.stop_reason in ("refusal", "max_steps"):
+            reply = s["err_generic"]
+        else:
+            reply = result.text.strip() or s["err_generic"]
+        if result.warnings:
+            # 고객에게는 경고 대신 안내 문구를 붙이고, 기록을 남겨 행정사가 볼 수 있게 합니다.
+            reply += "\n\n" + s["disclaimer"]
+            with g.conn:
+                audit_log.record(g.conn, bot.actor, "web.output_warning", session["sid"][:8],
+                                 {"warnings": result.warnings})
+        c.transcript += [("client", text), ("ai", reply)]
+        return jsonify(reply=reply)
+
+    @app.get("/api/services")
+    def api_services():
+        return jsonify(services=service_catalog.list_services())
+
+    @app.post("/api/inquiry")
+    def api_inquiry():
+        c = chat()
+        d = body()
+        try:
+            r = portal.submit_inquiry(
+                g.conn, name=str(d.get("name", "")), phone=str(d.get("phone", "")), language=c.lang,
+                nationality=str(d.get("nationality", ""))[:50], service_code=str(d.get("service_code", "")),
+                message=str(d.get("message", "")), consent=d.get("consent") is True, transcript=c.transcript)
+        except (ValueError, KeyError):
+            return jsonify(error=t(c.lang)["err_input"]), 400
+        c.client_id, c.assistant = r["client_id"], None     # 신청한 고객으로 바로 로그인
+        return jsonify(request_no=r["request_no"], access_code=r["access_code"])
+
+    @app.post("/api/login")
+    def api_login():
+        c = chat()
+        client_id = portal.resolve_token(g.conn, str(body().get("code", "")))
+        if client_id is None:
+            time.sleep(0.5)   # 코드 무작위 대입을 늦춥니다.
+            return jsonify(error=t(c.lang)["login_fail"]), 401
+        c.client_id, c.assistant = client_id, None
+        return jsonify(ok=True, cases=my_cases(c))
+
+    @app.post("/api/logout")
+    def api_logout():
+        c = chat()
+        c.client_id, c.assistant, c.transcript = None, None, []
+        return jsonify(ok=True)
+
+    @app.get("/api/my-cases")
+    def api_my_cases():
+        c = chat()
+        if c.client_id is None:
+            return jsonify(error="login"), 401
+        return jsonify(cases=my_cases(c))
+
+    def my_cases(c: Chat) -> list[dict]:
+        actor = Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id)
+        rows = g.conn.execute("SELECT id FROM cases WHERE client_id = ? ORDER BY id", (c.client_id,)).fetchall()
+        out = []
+        for r in rows:
+            st = case_tool.get_case_status(g.conn, actor, r["id"])
+            card = service_catalog.get_card(st["service_code"])
+            out.append({"request_no": st["request_no"], "case_no": st["case_no"],
+                        "state": state_label(st["state"], c.lang),
+                        "service": card.get("name_en") if c.lang != "ko" else card["name_ko"],
+                        "timeline": [{"state": state_label(e["state"], c.lang), "at": e["at"][:10]}
+                                     for e in st["timeline"]]})
+        return out
+
+    return app

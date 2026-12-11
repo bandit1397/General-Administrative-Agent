@@ -1,0 +1,185 @@
+{
+  const S = JSON.parse(document.getElementById("i18n").textContent);
+  const $ = (id) => document.getElementById(id);
+
+  async function api(path, data) {
+    const opts = data === undefined ? {} : {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+      body: JSON.stringify(data),
+    };
+    const res = await fetch(path, opts);
+    let json = {};
+    try { json = await res.json(); } catch (e) { json = {}; }
+    return { ok: res.ok, status: res.status, json };
+  }
+
+  // AI 답변 표시: 모두 텍스트로 넣고, **굵게** 만 안전하게 처리합니다.
+  function addMsg(text, cls) {
+    const el = document.createElement("div");
+    el.className = "msg " + cls;
+    String(text).split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
+      if (/^\*\*[^*]+\*\*$/.test(part)) {
+        const b = document.createElement("strong");
+        b.textContent = part.slice(2, -2);
+        el.appendChild(b);
+      } else {
+        el.appendChild(document.createTextNode(part));
+      }
+    });
+    $("log").appendChild(el);
+    $("log").scrollTop = $("log").scrollHeight;
+    return el;
+  }
+
+  // 안내 확인 → 상담 시작
+  $("ack").addEventListener("change", (e) => { $("start").disabled = !e.target.checked; });
+  $("start").addEventListener("click", async () => {
+    const r = await api("/api/start", { ack: true });
+    if (r.ok) {
+      $("notice").hidden = true;
+      $("chat").hidden = false;
+      $("q").focus();
+    }
+  });
+
+  // 질문 보내기
+  let busy = false;
+  $("ask").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("q").value.trim();
+    if (!q || busy) return;
+    busy = true;
+    $("send").disabled = true;
+    addMsg(q, "me");
+    $("q").value = "";
+    const wait = addMsg("…", "ai wait");
+    try {
+      const r = await api("/api/chat", { message: q });
+      wait.remove();
+      if (r.ok) addMsg(r.json.reply, "ai");
+      else addMsg(r.json.error || S.err_generic, "err");
+    } catch (err) {
+      wait.remove();
+      addMsg(S.err_generic, "err");
+    } finally {
+      busy = false;
+      $("send").disabled = false;
+      $("q").focus();
+    }
+  });
+  $("q").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      $("ask").requestSubmit();
+    }
+  });
+
+  // 대화상자
+  document.querySelectorAll("dialog .close").forEach((b) =>
+    b.addEventListener("click", () => b.closest("dialog").close()));
+
+  async function loadServices() {
+    if ($("service").options.length) return;
+    const r = await api("/api/services");
+    (r.json.services || []).forEach((s) => {
+      const o = document.createElement("option");
+      o.value = s.code;
+      o.textContent = document.documentElement.lang === "ko" ? s.name_ko : `${s.name_en} (${s.name_ko})`;
+      $("service").appendChild(o);
+    });
+  }
+
+  $("open-apply").addEventListener("click", async () => {
+    await loadServices();
+    $("apply-error").hidden = true;
+    $("apply").showModal();
+  });
+
+  $("apply-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const r = await api("/api/inquiry", {
+      name: f.name.value, phone: f.phone.value, nationality: f.nationality.value,
+      service_code: f.service_code.value, message: f.message.value, consent: f.consent.checked,
+    });
+    if (!r.ok) {
+      $("apply-error").textContent = r.json.error || S.err_input;
+      $("apply-error").hidden = false;
+      return;
+    }
+    $("apply").close();
+    f.reset();
+    $("done-req").textContent = r.json.request_no;
+    $("done-code").textContent = r.json.access_code;
+    $("done").showModal();
+    setLoggedIn(true);
+    showCases();
+  });
+
+  $("open-login").addEventListener("click", () => { $("login-error").hidden = true; $("login").showModal(); });
+  $("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await api("/api/login", { code: e.target.code.value });
+    if (!r.ok) {
+      $("login-error").textContent = r.json.error || S.login_fail;
+      $("login-error").hidden = false;
+      return;
+    }
+    $("login").close();
+    e.target.reset();
+    setLoggedIn(true);
+    renderCases(r.json.cases);
+    if (!$("chat").hidden) addMsg(S.logged_in, "ai");
+  });
+
+  $("logout").addEventListener("click", async () => {
+    await api("/api/logout", {});
+    setLoggedIn(false);
+    $("cases").hidden = true;
+  });
+
+  function setLoggedIn(v) {
+    $("open-login").hidden = v;
+    $("logout").hidden = !v;
+  }
+
+  async function showCases() {
+    const r = await api("/api/my-cases");
+    if (r.ok) renderCases(r.json.cases);
+  }
+
+  function renderCases(cases) {
+    const box = $("cases");
+    box.replaceChildren();
+    const h = document.createElement("h2");
+    h.textContent = S.my_cases;
+    box.appendChild(h);
+    if (!cases || !cases.length) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = S.no_cases;
+      box.appendChild(p);
+    }
+    (cases || []).forEach((c) => {
+      const div = document.createElement("div");
+      div.className = "case";
+      const b = document.createElement("b");
+      b.textContent = `${c.request_no}${c.case_no ? " · " + c.case_no : ""} — ${c.service}`;
+      const st = document.createElement("span");
+      st.className = "state";
+      st.textContent = c.state;
+      const ol = document.createElement("ol");
+      c.timeline.forEach((t) => {
+        const li = document.createElement("li");
+        li.textContent = `${t.at} ${t.state}`;
+        ol.appendChild(li);
+      });
+      div.append(b, st, ol);
+      box.appendChild(div);
+    });
+    box.hidden = false;
+  }
+
+  if (!$("logout").hidden) showCases();
+}

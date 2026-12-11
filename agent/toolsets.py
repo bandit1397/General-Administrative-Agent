@@ -12,8 +12,8 @@ from typing import Callable
 
 from security import audit_log
 from security.masking import mask_text
-from security.roles import Actor, PermissionDenied
-from tools import approval, case, contract, document, service_catalog
+from security.roles import Actor, PermissionDenied, Role, require
+from tools import approval, case, contract, document, payment, service_catalog
 from tools.case import NotFound
 from tools.client import create_client
 from tools.fee import get_fee
@@ -150,6 +150,45 @@ class Toolset:
 
 
 STAFF = Toolset(STAFF_TOOLS)
+
+
+# ── 고객 창구용 도구 ─────────────────────────────────────────────────────
+# 방문자(VISITOR): 일반 안내만. 접속 코드로 들어온 고객(CLIENT): 자기 사건 조회까지.
+# 고객 쪽 도구에는 쓰기 기능이 하나도 없습니다. 상담 신청은 웹 양식(동의 체크)으로만 받습니다.
+
+def _my_cases(conn, actor):
+    require(actor, Role.CLIENT)
+    rows = conn.execute("SELECT id AS case_id, request_no, case_no, service_code, state, updated_at FROM cases"
+                        " WHERE client_id = ? ORDER BY id", (actor.client_id,)).fetchall()
+    return [{**dict(r), "service_name": service_catalog.get_card(r["service_code"])["name_ko"]} for r in rows]
+
+
+def _public_service_info(conn, actor, service_code):
+    info = _service_info(conn, actor, service_code)
+    info.pop("escalate_if", None)
+    return info
+
+
+_by_name = {t.name: t for t in STAFF_TOOLS}
+VISITOR_TOOLS: tuple[Tool, ...] = (
+    _by_name["list_services"],
+    Tool("get_service_info", "A", "업무 하나의 필요 정보, 필요 서류, 요금(대행 보수와 정부 수수료), 근거를 봅니다.",
+         {"service_code": S}, ("service_code",), _public_service_info),
+    _by_name["check_eligibility"],
+    _by_name["search_law"],
+    _by_name["get_article"],
+)
+CLIENT_TOOLS: tuple[Tool, ...] = VISITOR_TOOLS + (
+    Tool("get_my_cases", "A", "로그인한 고객 본인의 사건 목록을 봅니다.", {}, (), _my_cases),
+    Tool("get_case_status", "A", "고객 본인 사건의 현재 단계와 이력을 봅니다.", {"case_id": I}, ("case_id",),
+         lambda conn, actor, case_id: case.get_case_status(conn, actor, case_id)),
+    Tool("check_documents", "A", "고객 본인 사건의 서류 제출 현황을 봅니다.", {"case_id": I}, ("case_id",),
+         lambda conn, actor, case_id: document.check_documents(conn, actor, case_id)),
+    Tool("check_payment", "A", "고객 본인 사건의 결제 확인 상태를 봅니다.", {"case_id": I}, ("case_id",),
+         lambda conn, actor, case_id: payment.check_payment(conn, actor, case_id)),
+)
+VISITOR = Toolset(VISITOR_TOOLS)
+CLIENT = Toolset(CLIENT_TOOLS)
 
 # 행정사 전용(D등급) 기능 이름. 어떤 Toolset 에도 들어가면 안 됩니다(테스트로 검사).
 ADMIN_ONLY_FUNCTIONS = {"decide", "confirm_payment", "file_case", "record_result", "reject_document",
