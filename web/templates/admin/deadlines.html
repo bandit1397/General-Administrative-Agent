@@ -1,0 +1,17 @@
+{% extends "admin/base.html" %}
+{% block title %}기한{% endblock %}
+{% block body %}
+<h1>기한 캘린더</h1>
+<form method="get" class="filters"><label>앞으로 <input name="days" value="{{ days }}" size="4" inputmode="numeric"> 일</label><button>보기</button></form>
+<div class="card scroll">
+<table>
+  <tr><th>날짜</th><th>남은 날</th><th>고객</th><th>종류</th><th>사건</th></tr>
+  {% for d in items %}
+  <tr class="{% if d.days_left <= 30 %}urgent{% elif d.days_left <= 60 %}soon{% endif %}">
+    <td>{{ d.due_date }}</td><td>{{ d.days_left }}일{% if d.alert_bucket %} <span class="tag {% if d.alert_bucket == 30 %}warn{% endif %}">{{ d.alert_bucket }}일 알림</span>{% endif %}</td>
+    <td>{{ d.client_name }}</td><td>{{ d.kind }}</td>
+    <td>{% if d.case_id %}<a href="{{ url_for('case_detail', case_id=d.case_id) }}">사건 보기</a>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">기간 안의 기한이 없습니다.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

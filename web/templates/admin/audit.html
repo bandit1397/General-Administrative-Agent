@@ -1,0 +1,14 @@
+{% extends "admin/base.html" %}
+{% block title %}감사 기록{% endblock %}
+{% block body %}
+<h1>감사 기록 <span class="muted small">최근 300건</span></h1>
+<div class="card scroll">
+<table class="small">
+  <tr><th>시각</th><th>역할</th><th>행위자</th><th>행동</th><th>대상</th><th>내용</th></tr>
+  {% for r in rows %}
+  <tr><td>{{ r.created_at[:19] }}</td><td>{{ r.actor_role }}</td><td>{{ r.actor_id or '' }}</td>
+      <td>{{ r.action }}</td><td>{{ r.target or '' }}</td><td class="muted">{{ (r.detail or '')[:160] }}</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}

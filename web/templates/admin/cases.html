@@ -1,0 +1,21 @@
+{% extends "admin/base.html" %}
+{% block title %}사건{% endblock %}
+{% block body %}
+<h1>사건</h1>
+<form method="get" class="filters">
+  <input name="q" value="{{ q }}" placeholder="이름·접수번호·사건번호">
+  <select name="state"><option value="">모든 단계</option>
+    {% for s in states %}<option {% if s == state %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+  <button>찾기</button>
+</form>
+<div class="card scroll">
+<table>
+  <tr><th>접수번호</th><th>사건번호</th><th>고객</th><th>업무</th><th>단계</th><th>최근 변경</th></tr>
+  {% for r in rows %}
+  <tr><td><a href="{{ url_for('case_detail', case_id=r.id) }}">{{ r.request_no }}</a></td><td>{{ r.case_no or '' }}</td>
+      <td>{{ r.name }} <span class="muted">{{ r.language }}</span></td><td>{{ r.service_code }}</td>
+      <td><span class="tag">{{ r.state }}</span></td><td class="muted">{{ r.updated_at[:16] }}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">사건이 없습니다.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

@@ -1,0 +1,69 @@
+{% extends "admin/base.html" %}
+{% block title %}오늘 할 일{% endblock %}
+{% block body %}
+<h1>오늘 할 일</h1>
+<div class="stats">
+  <a class="stat {% if approvals %}hot{% endif %}" href="{{ url_for('approvals') }}"><b>{{ approvals|length }}</b>승인 대기</a>
+  <a class="stat {% if inquiries %}hot{% endif %}" href="#inquiries"><b>{{ inquiries|length }}</b>새 웹 상담 신청</a>
+  <a class="stat {% if payments %}hot{% endif %}" href="#payments"><b>{{ payments|length }}</b>입금 확인 대기</a>
+  <a class="stat {% if review %}hot{% endif %}" href="#review"><b>{{ review|length }}</b>서류 검토·접수 대기</a>
+  <a class="stat" href="{{ url_for('deadlines') }}"><b>{{ deadlines|length }}</b>90일 안 기한</a>
+</div>
+
+<section class="card" id="approvals">
+  <h2>승인 대기</h2>
+  {% for a in approvals %}
+    <div class="item row">
+      <div><a href="{{ url_for('case_detail', case_id=a.case_id) }}"><b>{{ a.request_no }}</b> {{ a.client_name }}</a>
+        <span class="muted">{{ a.service_code }} · AI 검토 {{ (a.eligibility or {}).overall or '-' }}</span><br>{{ a.summary[:160] }}</div>
+      <a class="btn" href="{{ url_for('approvals') }}">결정하러 가기</a>
+    </div>
+  {% else %}<p class="muted">없습니다.</p>{% endfor %}
+</section>
+
+<section class="card" id="inquiries">
+  <h2>새 웹 상담 신청</h2>
+  {% for r in inquiries %}
+    <div class="item">
+      <div><a href="{{ url_for('case_detail', case_id=r.case_id) }}"><b>{{ r.request_no }}</b> {{ r.name }}</a>
+        <span class="tag">{{ r.language }}</span> <span class="muted">{{ r.service_code }} · {{ r.phone }} · {{ r.created_at[:16] }}</span></div>
+      <p class="quote">{{ (r.first_message or '')[:200] }}</p>
+      <a class="btn" href="{{ url_for('assistant', case=r.case_id) }}">AI 직원에게 검토 맡기기</a>
+    </div>
+  {% else %}<p class="muted">없습니다.</p>{% endfor %}
+</section>
+
+<section class="card" id="payments">
+  <h2>입금 확인 대기</h2>
+  {% for p in payments %}
+    <div class="item row">
+      <div><a href="{{ url_for('case_detail', case_id=p.case_id) }}"><b>{{ p.request_no }}</b> {{ p.name }}</a>
+        <span class="muted">{{ p.method }} {{ p.reference or '' }} · {{ p.created_at[:16] }}</span><br>
+        입금 {{ p.amount|won }} / 견적 {{ p.due|won if p.due else '-' }}
+        {% if p.due and p.amount != p.due %}<span class="tag warn">금액 불일치</span>{% endif %}</div>
+      <a class="btn" href="{{ url_for('case_detail', case_id=p.case_id) }}#payments">확인하러 가기</a>
+    </div>
+  {% else %}<p class="muted">없습니다.</p>{% endfor %}
+</section>
+
+<section class="card" id="review">
+  <h2>서류 검토·접수 대기</h2>
+  {% for c in review %}
+    <div class="item"><a href="{{ url_for('case_detail', case_id=c.id) }}"><b>{{ c.case_no or c.request_no }}</b> {{ c.name }}</a>
+      <span class="muted">{{ c.service_code }} · {{ c.updated_at[:16] }}</span></div>
+  {% else %}<p class="muted">없습니다.</p>{% endfor %}
+</section>
+
+<section class="card">
+  <h2>진행 중 (고객·출입국 응답 대기)</h2>
+  {% for c in waiting %}
+    <div class="item"><a href="{{ url_for('case_detail', case_id=c.id) }}"><b>{{ c.case_no or c.request_no }}</b> {{ c.name }}</a>
+      <span class="tag">{{ c.state }}</span> <span class="muted">{{ c.updated_at[:16] }}</span></div>
+  {% else %}<p class="muted">없습니다.</p>{% endfor %}
+</section>
+
+<section class="card">
+  <h2>단계별 사건 수</h2>
+  <div class="chips">{% for s, n in counts %}<a href="{{ url_for('cases', state=s) }}" class="chip {% if n %}on{% endif %}">{{ s }} <b>{{ n }}</b></a>{% endfor %}</div>
+</section>
+{% endblock %}

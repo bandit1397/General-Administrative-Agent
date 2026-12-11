@@ -1,0 +1,33 @@
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}관리{% endblock %} · {{ office }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+</head>
+<body>
+{% if logged_in %}
+<header class="bar">
+  <a class="brand" href="{{ url_for('dashboard') }}"><strong>{{ office }}</strong><span>행정사 관리</span></a>
+  <nav>
+    {% set here = request.endpoint %}
+    <a href="{{ url_for('dashboard') }}" {% if here == 'dashboard' %}aria-current="page"{% endif %}>오늘 할 일</a>
+    <a href="{{ url_for('approvals') }}" {% if here == 'approvals' %}aria-current="page"{% endif %}>승인함</a>
+    <a href="{{ url_for('cases') }}" {% if here in ('cases', 'case_detail') %}aria-current="page"{% endif %}>사건</a>
+    <a href="{{ url_for('deadlines') }}" {% if here == 'deadlines' %}aria-current="page"{% endif %}>기한</a>
+    <a href="{{ url_for('assistant') }}" {% if here == 'assistant' %}aria-current="page"{% endif %}>AI 직원</a>
+    <a href="{{ url_for('audit') }}" {% if here == 'audit' %}aria-current="page"{% endif %}>감사 기록</a>
+  </nav>
+  <form method="post" action="{{ url_for('logout') }}" class="out">{{ token() }}<button>{{ admin_name }} · 로그아웃</button></form>
+</header>
+{% endif %}
+<main class="page">
+  {% for cat, msg in get_flashed_messages(with_categories=true) %}
+    <p class="flash {{ cat }}" role="status">{{ msg }}</p>
+  {% endfor %}
+  {% block body %}{% endblock %}
+</main>
+</body>
+</html>

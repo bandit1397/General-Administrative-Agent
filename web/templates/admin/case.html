@@ -1,0 +1,166 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ s.case_no or s.request_no }}{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('cases') }}">← 사건 목록</a></p>
+<h1>{{ s.case_no or s.request_no }} <span class="tag big">{{ s.state }}</span></h1>
+<p class="muted">{{ s.request_no }}{% if s.case_no %} · {{ s.case_no }}{% endif %} · {{ card.name_ko }}{% if s.receipt_no %} · 출입국 접수번호 {{ s.receipt_no }}{% endif %}{% if s.result %} · 결과: {{ s.result }}{% endif %}</p>
+
+{% if new_code %}
+<section class="card notice" role="alert">
+  <h2>새 접속 코드</h2>
+  <p class="code">{{ new_code }}</p>
+  <p class="muted">고객에게 전달하세요. 이 화면을 벗어나면 다시 볼 수 없습니다. 이전 코드는 더 이상 쓸 수 없습니다.</p>
+</section>
+{% endif %}
+
+<div class="grid">
+<section class="card">
+  <h2>고객</h2>
+  <dl class="kv">
+    <dt>이름</dt><dd>{{ client.name }}</dd>
+    <dt>국적·언어</dt><dd>{{ client.nationality or '-' }} · {{ client.language }}</dd>
+    <dt>연락처</dt><dd>{{ phone or '-' }}</dd>
+    <dt>여권번호</dt><dd>{{ client.passport_no_masked or '미등록' }}</dd>
+    <dt>외국인등록번호</dt><dd>{{ '등록됨' if client.has_alien_reg_no else '미등록' }}</dd>
+    <dt>개인정보 동의</dt><dd>{{ (client.consent_at or '-')[:16] }}</dd>
+  </dl>
+  <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='token') }}">{{ token() }}
+    <button>고객 포털 접속 코드 재발급</button></form>
+</section>
+
+<section class="card">
+  <h2>요건 사전 검토 <span class="tag {% if eligibility.overall == '충족' %}good{% else %}warn{% endif %}">{{ eligibility.overall }}</span></h2>
+  {% if intake %}<dl class="kv">{% for k, v in intake.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+  {% else %}<p class="muted">상담 입력값이 아직 없습니다.</p>{% endif %}
+  <ul class="checks">{% for c in eligibility.checks %}<li><b>{{ c.result }}</b> {{ c.label }}{% if c.reason %} <span class="muted">— {{ c.reason }}</span>{% endif %}</li>{% endfor %}</ul>
+  {% if eligibility.missing_inputs %}<p class="warn-text">빠진 정보: {{ eligibility.missing_inputs|join(', ') }}</p>{% endif %}
+  {% if eligibility.escalations %}<p class="warn-text">행정사 판단: {{ eligibility.escalations|join(', ') }}</p>{% endif %}
+  {% for w in eligibility.warnings %}<p class="muted small">※ {{ w }}</p>{% endfor %}
+</section>
+</div>
+
+{# ── 단계별 처리 ── #}
+<section class="card" id="work">
+  <h2>처리</h2>
+  {% if terminal %}<p class="muted">종료된 사건입니다.</p>{% endif %}
+
+  {% if st.value in ('문의', '상담중', '견적발송') %}
+    <p>상담·견적·승인 요청은 AI 직원이 준비합니다.</p>
+    <a class="btn" href="{{ url_for('assistant', case=s.case_id) }}">AI 직원에게 검토 맡기기</a>
+  {% elif st.value == '승인대기' %}
+    <p>승인함에서 수임 여부를 결정하세요. <a class="btn" href="{{ url_for('approvals') }}">승인함으로</a></p>
+  {% endif %}
+
+  {% if st.value == '수임승인' %}
+    {% if not contracts %}
+      <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='contract') }}" id="contract">{{ token() }}
+        <button class="primary">위임계약서 만들기</button></form>
+    {% endif %}
+    {% for ct in contracts if not ct.signed_at %}
+      <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='sign') }}" class="inline" id="sign">{{ token() }}
+        <input type="hidden" name="contract_id" value="{{ ct.id }}">
+        <label>서명 방법<select name="method"><option>서면</option><option>전자서명</option></select></label>
+        <button class="primary">고객 서명 받음으로 기록</button></form>
+    {% endfor %}
+  {% endif %}
+
+  {% if st.value == '계약완료' %}
+    <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='payment') }}" class="inline" id="payment">{{ token() }}
+      <label>입금액(원)<input name="amount" inputmode="numeric" required value="{{ quote.total if quote else '' }}"></label>
+      <label>방법<select name="method"><option>계좌이체</option><option>카드</option><option>현금</option></select></label>
+      <label>입금자명·메모<input name="reference" maxlength="100"></label>
+      <button>입금 내역 기록</button></form>
+  {% endif %}
+
+  {% if st.value in ('서류수집', '행정사검토') %}
+    <p>필요 서류 {{ docs.submitted }}/{{ docs.required }} ({{ docs.percent }}%)</p>
+    <table id="docs">
+      <tr><th>서류</th><th>상태</th><th></th></tr>
+      {% for d in docs['items'] %}
+      <tr><td>{{ d.doc_type }}</td>
+          <td><span class="tag {% if d.status == 'rejected' %}warn{% elif d.status in ('submitted','accepted') %}good{% endif %}">{{ {'submitted':'제출','accepted':'확인','rejected':'반려'}.get(d.status, d.status) }}</span>
+            {% if d.note %}<span class="muted">{{ d.note }}</span>{% endif %}</td>
+          <td>
+            {% if d.status in ('submitted', 'accepted') %}
+              <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='doc_reject') }}" class="inline">{{ token() }}
+                <input type="hidden" name="doc_type" value="{{ d.doc_type }}">
+                <input name="note" placeholder="반려 사유" required maxlength="200"><button class="danger">반려</button></form>
+            {% elif st.value == '서류수집' %}
+              <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='doc_submit') }}" class="inline">{{ token() }}
+                <input type="hidden" name="doc_type" value="{{ d.doc_type }}"><button>받음</button></form>
+            {% endif %}
+          </td></tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+
+  {% if st.value == '행정사검토' %}
+    <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='file') }}" class="inline" id="file">{{ token() }}
+      <label>출입국 접수번호<input name="receipt_no" required maxlength="50"></label>
+      <button class="primary">접수 완료로 기록</button></form>
+  {% endif %}
+
+  {% if st.value == '심사중' %}
+    <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='result') }}" class="inline" id="result">{{ token() }}
+      <label>결과<input name="result" required maxlength="200" placeholder="예: 허가 / 불허 / 보완 요구"></label>
+      <label>허가기간 만료일 (있으면)<input type="date" name="permit_until"></label>
+      <button class="primary">결과 기록</button></form>
+  {% endif %}
+
+  {% if can_cancel %}
+    <details class="danger-zone"><summary>사건 취소</summary>
+      <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='cancel') }}" class="inline">{{ token() }}
+        <input name="note" required maxlength="200" placeholder="취소 사유"><button class="danger">사건 취소</button></form>
+    </details>
+  {% endif %}
+</section>
+
+<div class="grid">
+<section class="card" id="payments">
+  <h2>견적·계약·결제</h2>
+  {% if quote %}<p>견적 <b>{{ quote.total|won }}</b> (보수 {{ quote.service_fee|won }} + 부가세 {{ quote.vat|won }})<br>
+    <span class="muted">정부 수수료: {{ quote.gov_fee_note }}</span></p>{% else %}<p class="muted">견적 없음</p>{% endif %}
+  {% for ct in contracts %}
+    <details><summary>계약서 #{{ ct.id }} · {{ '서명 ' ~ ct.signed_at[:16] if ct.signed_at else '서명 전' }}</summary><pre>{{ ct.body }}</pre></details>
+  {% endfor %}
+  <p>결제 상태: <span class="tag">{{ pay.status }}</span></p>
+  {% for p in payments %}
+    <div class="item row"><div>{{ p.amount|won }} · {{ p.method }} {{ p.reference or '' }} <span class="muted">{{ p.created_at[:16] }}</span>
+      {% if p.confirmed_by %}<span class="tag good">확인 {{ p.confirmed_at[:16] }}</span>{% endif %}</div>
+      {% if not p.confirmed_by %}
+        <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='confirm') }}">{{ token() }}
+          <input type="hidden" name="payment_id" value="{{ p.id }}"><button class="primary">통장 확인함 · 입금 확인</button></form>
+      {% endif %}</div>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>기한</h2>
+  {% for d in deadlines %}<p>{{ d.due_date }} · {{ d.kind }} <span class="muted">{{ d.note or '' }}</span></p>{% else %}<p class="muted">없음</p>{% endfor %}
+  <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='deadline') }}" class="inline" id="deadline">{{ token() }}
+    <input name="kind" required maxlength="50" placeholder="예: 체류기간 만료">
+    <input type="date" name="due_date" required min="{{ today }}">
+    <input name="note" maxlength="100" placeholder="메모"><button>기한 추가</button></form>
+</section>
+</div>
+
+<div class="grid">
+<section class="card">
+  <h2>진행 이력</h2>
+  <ol class="timeline">{% for t in s.timeline %}
+    <li><b>{{ t.state }}</b> <span class="muted">{{ t.at[:16] }} · {{ t.actor_role }}{% if t.actor_id %}({{ t.actor_id }}){% endif %}</span>{% if t.note %}<br>{{ t.note }}{% endif %}</li>
+  {% endfor %}</ol>
+  {% for a in approvals %}<p class="small muted">승인 요청 #{{ a.id }}: {{ a.status }}{% if a.decision_note %} — {{ a.decision_note }}{% endif %}</p>{% endfor %}
+</section>
+
+<section class="card" id="note">
+  <h2>상담 기록·메모</h2>
+  <div class="msgs">{% for m in messages %}
+    <div class="msg {{ m.speaker }}"><span class="muted small">{{ {'client':'고객','ai':'AI','admin':'행정사'}[m.speaker] }} · {{ m.created_at[:16] }}</span><div>{{ m.message }}</div></div>
+  {% else %}<p class="muted">기록 없음</p>{% endfor %}</div>
+  <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='note') }}">{{ token() }}
+    <textarea name="note" rows="2" maxlength="2000" required placeholder="행정사 메모 (고객에게는 보이지 않습니다)"></textarea>
+    <button>메모 남기기</button></form>
+</section>
+</div>
+{% endblock %}

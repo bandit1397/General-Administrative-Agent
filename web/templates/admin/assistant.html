@@ -1,0 +1,22 @@
+{% extends "admin/base.html" %}
+{% block title %}AI 직원{% endblock %}
+{% block body %}
+<h1>AI 직원</h1>
+<p class="muted">상담 메모나 질문을 적으면 AI 직원이 업무 도구로 사전 검토·견적·사건 등록 초안을 만들어 승인함에 올립니다. 여권번호 등은 자동으로 가려서 보냅니다. 수임 승인·입금 확인은 AI가 할 수 없습니다.</p>
+{% if not ai_ready %}<p class="flash error">AI가 연결되지 않았습니다. {{ ai_error or '' }} — README 의 'Claude API 자격 증명'을 확인하세요.</p>{% endif %}
+<section class="card chat">
+  {% for m in log %}
+    <div class="msg {{ m.who }}">
+      {% if m.tools %}<p class="small muted">도구: {% for t in m.tools %}<span class="{% if t.error %}warn-text{% endif %}">{{ t.name }}{% if t.error %}(✖ {{ t.preview }}){% endif %}</span>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+      <div class="pre">{{ m.text }}</div>
+      {% for w in m.warnings or [] %}<p class="warn-text small">⚠ {{ w }}</p>{% endfor %}
+    </div>
+  {% else %}<p class="muted">대화가 없습니다.</p>{% endfor %}
+  <span id="end"></span>
+  <form method="post">{{ token() }}
+    <textarea name="message" rows="5" maxlength="6000" required placeholder="예: 베트남 유학생, D-2-2, 3학년, TOPIK 4급… 시간제취업 허가 수임 희망. 개인정보 동의서 받음.">{{ prefill }}</textarea>
+    <div class="row"><button class="primary" {% if not ai_ready %}disabled{% endif %}>보내기</button></div>
+  </form>
+  <form method="post">{{ token() }}<input type="hidden" name="reset" value="1"><button>새 대화</button></form>
+</section>
+{% endblock %}

@@ -26,6 +26,7 @@ from security import audit_log
 from security.roles import Actor, Role
 from tools import case as case_tool
 from tools import portal, service_catalog
+from web.common import configure
 from web.i18n import LANGS, state_label, t
 
 MAX_MESSAGE = 1500
@@ -61,13 +62,7 @@ class ChatStore:
 def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None = None,
                office_name: str | None = None) -> Flask:
     app = Flask(__name__)
-    app.secret_key = os.environ.get("GAA_FLASK_SECRET") or secrets.token_hex(32)
-    app.config.update(
-        SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=os.environ.get("GAA_HTTPS") == "1",
-        MAX_CONTENT_LENGTH=64 * 1024,
-    )
+    configure(app, "gaa_client")
     db_path = db_path or os.environ.get("GAA_DB") or str(DEFAULT_DB_PATH)
     office = office_name or os.environ.get("GAA_OFFICE_NAME", "○○ 이민행정사 사무실")
     store = ChatStore()
@@ -104,15 +99,6 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
         conn = g.pop("conn", None)
         if conn is not None:
             conn.close()
-
-    @app.after_request
-    def _headers(resp):
-        resp.headers["X-Content-Type-Options"] = "nosniff"
-        resp.headers["X-Frame-Options"] = "DENY"
-        resp.headers["Referrer-Policy"] = "same-origin"
-        resp.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self'; script-src 'self'; "
-                                                   "img-src 'self' data:; frame-ancestors 'none'")
-        return resp
 
     def chat() -> Chat:
         return store.get(session["sid"])

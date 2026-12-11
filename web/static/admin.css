@@ -1,0 +1,106 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f3f5f8, #0f1419);
+  --card: light-dark(#ffffff, #171d25);
+  --ink: light-dark(#16202c, #e8ecf1);
+  --muted: light-dark(#5b6675, #9aa6b4);
+  --line: light-dark(#dde3ea, #2a333f);
+  --primary: light-dark(#1f4e79, #6aa3d8);
+  --on-primary: light-dark(#fff, #0f1419);
+  --good: light-dark(#1e7a46, #5cc489);
+  --warn: light-dark(#b35c00, #f0a44b);
+  --danger: light-dark(#b3261e, #ff8a80);
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.55 "Pretendard", "Noto Sans KR", "Segoe UI", system-ui, sans-serif; }
+a { color: var(--primary); }
+button, input, select, textarea { font: inherit; color: inherit; }
+h1 { font-size: 22px; margin: 4px 0 12px; }
+h2 { font-size: 17px; margin: 0 0 10px; }
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 20px;
+  background: var(--primary); color: var(--on-primary); }
+.bar a { color: inherit; text-decoration: none; }
+.brand { display: flex; flex-direction: column; line-height: 1.25; }
+.brand span { font-size: 13px; opacity: .85; }
+.bar nav { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; }
+.bar nav a { padding: 6px 12px; border-radius: 8px; }
+.bar nav a[aria-current] { background: rgba(255,255,255,.18); font-weight: 600; }
+.out button { background: transparent; color: inherit; border-color: rgba(255,255,255,.4); }
+
+.page { max-width: 1180px; margin: 0 auto; padding: 18px 20px 40px; display: grid; gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; }
+.scroll { overflow-x: auto; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.warn-text { color: var(--warn); }
+
+button, .btn { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 14px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card); cursor: pointer; text-decoration: none; color: var(--ink); }
+button.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600; }
+button.danger { color: var(--danger); border-color: var(--danger); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--warn); outline-offset: 2px; }
+input, select, textarea { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+textarea { width: 100%; }
+label { display: inline-grid; gap: 3px; font-size: 13px; color: var(--muted); }
+label input, label select { color: var(--ink); font-size: 15px; }
+
+.flash { margin: 0; padding: 10px 14px; border-radius: 10px; border: 1px solid; }
+.flash.ok { color: var(--good); border-color: var(--good); background: color-mix(in srgb, var(--good) 8%, transparent); }
+.flash.error { color: var(--danger); border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+
+.login { max-width: 380px; margin: 10vh auto 0; display: grid; gap: 10px; }
+.login form { display: grid; gap: 12px; }
+.login label { display: grid; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px;
+  text-decoration: none; color: var(--muted); }
+.stat b { display: block; font-size: 28px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.stat.hot { border-color: var(--warn); }
+.stat.hot b { color: var(--warn); }
+
+.item { padding: 10px 0; border-top: 1px solid var(--line); }
+.item:first-of-type { border-top: 0; padding-top: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.quote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--line); color: var(--muted); white-space: pre-wrap; }
+.tag { display: inline-block; font-size: 12px; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); }
+.tag.big { font-size: 14px; vertical-align: middle; }
+.tag.good { color: var(--good); border-color: var(--good); }
+.tag.warn { color: var(--warn); border-color: var(--warn); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); text-decoration: none; color: var(--muted); font-size: 13px; }
+.chip.on { color: var(--ink); border-color: var(--primary); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 13px; color: var(--muted); font-weight: 600; }
+tr.urgent td:first-child { border-left: 3px solid var(--danger); }
+tr.soon td:first-child { border-left: 3px solid var(--warn); }
+
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 12px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.checks { padding-left: 18px; margin: 6px 0; }
+form.inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 8px 0; }
+.decide { display: grid; gap: 8px; margin-top: 10px; }
+.decide label { display: grid; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.danger-zone { margin-top: 14px; }
+.danger-zone summary { color: var(--danger); cursor: pointer; }
+.timeline { padding-left: 18px; margin: 0; }
+.timeline li { margin-bottom: 6px; }
+pre, .pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; }
+.notice { border-color: var(--warn); }
+.code { font: 700 24px ui-monospace, Consolas, monospace; letter-spacing: .06em; margin: 4px 0; }
+
+.msgs { display: grid; gap: 8px; max-height: 420px; overflow-y: auto; margin-bottom: 10px; }
+.msg { padding: 8px 12px; border-radius: 10px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.admin, .msg.me { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.chat { display: grid; gap: 10px; }
+.chat form { display: grid; gap: 8px; }
+.decide .row { justify-content: flex-start; }

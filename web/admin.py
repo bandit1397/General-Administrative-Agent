@@ -1,0 +1,401 @@
+"""관리자(행정사) 웹 화면.
+
+행정사 전용 기능(수임 승인, 입금 확인, 서류 반려, 접수·결과 입력 등)을 브라우저에서 처리합니다.
+AI를 거치지 않고 Python 도구를 행정사(ADMIN) 권한으로 직접 호출하며, 모든 처리는 감사 로그에 남습니다.
+
+기본으로 이 PC(127.0.0.1)에서만 열립니다. 고객 창구와 별도 프로세스·포트로 실행합니다.
+"""
+from __future__ import annotations
+
+import hmac
+import os
+import secrets
+import time
+from collections import OrderedDict
+from datetime import date
+from functools import wraps
+from typing import Callable
+
+from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash
+
+from agent.core import Assistant
+from agent.llm import LLM
+from db.database import DEFAULT_DB_PATH, connect, from_json, now
+from security import audit_log
+from security.roles import Actor, Role
+from tools import approval, case as case_tool, contract, document, payment, portal, schedule, service_catalog
+from tools.client import get_client
+from tools.fee import format_won
+from tools.visa_check import check_eligibility
+from web.common import configure
+from workflow.state_machine import TERMINAL, State, allowed_next
+
+IDLE_SECONDS = 30 * 60
+MAX_FAILS = 5
+LOCK_SECONDS = 5 * 60
+# 행정사가 처리하다 생기는 '예상된' 오류: 화면에 메시지로 보여 줍니다.
+EXPECTED = (ValueError, LookupError, PermissionError, case_tool.NotFound)
+
+
+class AdminError(Exception):
+    pass
+
+
+def create_admin_app(db_path: str | None = None, password_hash: str | None = None,
+                     llm_factory: Callable[[], LLM] | None = None, office_name: str | None = None,
+                     admin_id: str | None = None) -> Flask:
+    app = Flask(__name__)
+    configure(app, "gaa_admin")
+    app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
+    db_path = db_path or os.environ.get("GAA_DB") or str(DEFAULT_DB_PATH)
+    password_hash = password_hash or os.environ.get("GAA_ADMIN_PASSWORD_HASH")
+    office = office_name or os.environ.get("GAA_OFFICE_NAME", "○○ 이민행정사 사무실")
+    admin = Actor(Role.ADMIN, admin_id or os.environ.get("GAA_ADMIN_ID", "행정사"))
+    lock = {"fails": 0, "until": 0.0}
+    bots: OrderedDict[str, dict] = OrderedDict()
+    llm_state = {"llm": None, "error": None}
+
+    from workflow.state_machine import TransitionError
+    from security.roles import PermissionDenied
+    expected = EXPECTED + (TransitionError, PermissionDenied, service_catalog.CardError)
+
+    app.jinja_env.filters["won"] = format_won
+
+    # ── 공통 ──────────────────────────────────────────────────────────
+    @app.before_request
+    def _before():
+        g.conn = connect(db_path)
+        session.setdefault("csrf", secrets.token_urlsafe(32))
+        if request.method == "POST":
+            sent = request.form.get("csrf", "")
+            if not hmac.compare_digest(sent, session["csrf"]):
+                abort(400, "보안 토큰이 맞지 않습니다. 화면을 새로 고친 뒤 다시 시도하세요.")
+
+    @app.teardown_request
+    def _teardown(_exc):
+        conn = g.pop("conn", None)
+        if conn is not None:
+            conn.close()
+
+    @app.context_processor
+    def _ctx():
+        return {"csrf": session.get("csrf"), "office": office, "admin_name": admin.actor_id,
+                "logged_in": bool(session.get("admin"))}
+
+    def login_required(view):
+        @wraps(view)
+        def wrapper(*a, **kw):
+            last = session.get("seen", 0)
+            if not session.get("admin") or time.time() - last > IDLE_SECONDS:
+                session.pop("admin", None)
+                return redirect(url_for("login", next=request.path))
+            session["seen"] = time.time()
+            return view(*a, **kw)
+        return wrapper
+
+    def act(fn, ok_message: str):
+        """행정사 처리 실행: 예상된 오류는 화면 메시지로, 성공하면 안내 메시지."""
+        try:
+            result = fn()
+        except expected as e:
+            flash(str(e), "error")
+            return None
+        flash(ok_message, "ok")
+        return result if result is not None else True
+
+    def form(name: str, required: bool = True) -> str:
+        v = request.form.get(name, "").strip()
+        if required and not v:
+            raise ValueError(f"'{name}' 값을 입력하세요.")
+        return v
+
+    # ── 로그인 ────────────────────────────────────────────────────────
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        error = None
+        if not password_hash:
+            error = "관리자 비밀번호가 설정되지 않았습니다. README 의 '관리자 화면'을 참고하세요."
+        elif request.method == "POST":
+            if time.time() < lock["until"]:
+                error = "로그인 실패가 많아 잠시 잠겼습니다. 5분 뒤 다시 시도하세요."
+            elif check_password_hash(password_hash, request.form.get("password", "")):
+                lock["fails"] = 0
+                session.clear()
+                session.update(admin=True, seen=time.time(), csrf=secrets.token_urlsafe(32),
+                               sid=secrets.token_urlsafe(16))
+                with g.conn:
+                    audit_log.record(g.conn, admin, "admin.login", None, {"ip": request.remote_addr})
+                nxt = request.args.get("next", "")
+                return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("dashboard"))
+            else:
+                lock["fails"] += 1
+                if lock["fails"] >= MAX_FAILS:
+                    lock.update(fails=0, until=time.time() + LOCK_SECONDS)
+                with g.conn:
+                    audit_log.record(g.conn, Actor(Role.SYSTEM, "admin-web"), "admin.login_failed", None,
+                                     {"ip": request.remote_addr})
+                time.sleep(0.5)
+                error = "비밀번호가 맞지 않습니다."
+        return render_template("admin/login.html", error=error), (401 if error and request.method == "POST" else 200)
+
+    @app.post("/logout")
+    def logout():
+        bots.pop(session.get("sid", ""), None)
+        session.clear()
+        return redirect(url_for("login"))
+
+    # ── 대시보드 ──────────────────────────────────────────────────────
+    def awaiting_payments():
+        return [dict(r) for r in g.conn.execute(
+            "SELECT p.id, p.case_id, p.amount, p.method, p.reference, p.created_at, c.request_no, cl.name,"
+            " (SELECT total FROM quotations q WHERE q.case_id = c.id ORDER BY q.id DESC LIMIT 1) AS due"
+            " FROM payments p JOIN cases c ON c.id = p.case_id JOIN clients cl ON cl.id = c.client_id"
+            " WHERE p.confirmed_by IS NULL ORDER BY p.id")]
+
+    def cases_in(*states: State):
+        marks = ",".join("?" * len(states))
+        return [dict(r) for r in g.conn.execute(
+            "SELECT c.id, c.request_no, c.case_no, c.state, c.service_code, c.updated_at, cl.name"
+            f" FROM cases c JOIN clients cl ON cl.id = c.client_id WHERE c.state IN ({marks}) ORDER BY c.updated_at",
+            [s.value for s in states])]
+
+    @app.get("/")
+    @login_required
+    def dashboard():
+        counts = dict(g.conn.execute("SELECT state, COUNT(*) FROM cases GROUP BY state").fetchall())
+        return render_template(
+            "admin/dashboard.html",
+            inquiries=portal.web_inquiries(g.conn, admin),
+            approvals=approval.pending(g.conn, admin),
+            payments=awaiting_payments(),
+            review=cases_in(State.REVIEW),
+            waiting=cases_in(State.APPROVED, State.CONTRACTED, State.UNDER_EXAMINATION),
+            deadlines=schedule.due_within(g.conn, admin, 90),
+            counts=[(s.value, counts.get(s.value, 0)) for s in State],
+        )
+
+    # ── 승인함 ────────────────────────────────────────────────────────
+    @app.get("/approvals")
+    @login_required
+    def approvals():
+        items = approval.pending(g.conn, admin)
+        for a in items:
+            q = contract.latest_quotation(g.conn, a["case_id"])
+            a["quote"] = dict(q) if q else None
+        return render_template("admin/approvals.html", items=items)
+
+    @app.post("/approvals/<int:approval_id>")
+    @login_required
+    def decide(approval_id: int):
+        decision = request.form.get("decision", "")
+        note = request.form.get("note", "").strip() or None
+        if decision in ("revise", "reject") and not note:
+            flash("보완 요청이나 거절에는 사유를 적어 주세요.", "error")
+        else:
+            label = {"approve": "수임 승인", "revise": "보완 요청", "reject": "수임 거절"}.get(decision, decision)
+            act(lambda: approval.decide(g.conn, admin, approval_id, decision, note), f"{label} 처리했습니다.")
+        return redirect(url_for("approvals"))
+
+    # ── 사건 ──────────────────────────────────────────────────────────
+    @app.get("/cases")
+    @login_required
+    def cases():
+        state = request.args.get("state", "")
+        q = request.args.get("q", "").strip()
+        sql = ("SELECT c.id, c.request_no, c.case_no, c.state, c.service_code, c.updated_at, cl.name, cl.language"
+               " FROM cases c JOIN clients cl ON cl.id = c.client_id WHERE 1=1")
+        args: list = []
+        if state in {s.value for s in State}:
+            sql += " AND c.state = ?"
+            args.append(state)
+        if q:
+            sql += " AND (cl.name LIKE ? OR c.request_no LIKE ? OR c.case_no LIKE ?)"
+            args += [f"%{q}%"] * 3
+        rows = [dict(r) for r in g.conn.execute(sql + " ORDER BY c.id DESC LIMIT 300", args)]
+        return render_template("admin/cases.html", rows=rows, states=[s.value for s in State], state=state, q=q)
+
+    def case_view(case_id: int, new_code: str | None = None):
+        status = case_tool.get_case_status(g.conn, admin, case_id)
+        row = case_tool.load(g.conn, case_id)
+        intake = from_json(row["intake"]) or {}
+        card = service_catalog.get_card(row["service_code"])
+        quote = contract.latest_quotation(g.conn, case_id)
+        st = State(row["state"])
+        return render_template(
+            "admin/case.html",
+            s=status, st=st, card=card, intake=intake, new_code=new_code,
+            client=get_client(g.conn, admin, row["client_id"]),
+            phone=g.conn.execute("SELECT phone FROM clients WHERE id = ?", (row["client_id"],)).fetchone()[0],
+            eligibility=check_eligibility(row["service_code"], intake),
+            messages=[dict(r) for r in g.conn.execute(
+                "SELECT speaker, message, created_at FROM consultations WHERE case_id = ? ORDER BY id", (case_id,))],
+            approvals=[dict(r) for r in g.conn.execute(
+                "SELECT * FROM approvals WHERE case_id = ? ORDER BY id", (case_id,))],
+            quote=dict(quote) if quote else None,
+            contracts=[dict(r) for r in g.conn.execute(
+                "SELECT * FROM contracts WHERE case_id = ? ORDER BY id", (case_id,))],
+            payments=[dict(r) for r in g.conn.execute(
+                "SELECT * FROM payments WHERE case_id = ? ORDER BY id", (case_id,))],
+            pay=payment.check_payment(g.conn, admin, case_id),
+            docs=document.check_documents(g.conn, admin, case_id),
+            deadlines=[dict(r) for r in g.conn.execute(
+                "SELECT * FROM deadlines WHERE case_id = ? ORDER BY due_date", (case_id,))],
+            can_cancel=State.CANCELLED in allowed_next(st, Role.ADMIN),
+            terminal=st in TERMINAL,
+            today=date.today().isoformat(),
+        )
+
+    @app.get("/cases/<int:case_id>")
+    @login_required
+    def case_detail(case_id: int):
+        try:
+            return case_view(case_id)
+        except case_tool.NotFound:
+            abort(404)
+
+    @app.post("/cases/<int:case_id>/<action>")
+    @login_required
+    def case_action(case_id: int, action: str):
+        try:
+            row = case_tool.load(g.conn, case_id)
+        except case_tool.NotFound:
+            abort(404)
+        recorder = Actor(Role.SYSTEM, f"admin-entry:{admin.actor_id}")   # 행정사가 대신 기록한 고객·시스템 행위
+
+        def run():
+            if action == "contract":
+                return contract.generate_contract(g.conn, admin, case_id, office)
+            if action == "sign":
+                cid = int(form("contract_id"))
+                with g.conn:
+                    audit_log.record(g.conn, admin, "contract.sign_recorded", f"contract:{cid}",
+                                     {"method": form("method", False) or "서면"})
+                return contract.sign_contract(g.conn, recorder, cid)
+            if action == "payment":
+                amount = int(form("amount").replace(",", ""))
+                return payment.report_payment(g.conn, recorder, case_id, amount, form("method"),
+                                              form("reference", False) or None)
+            if action == "confirm":
+                return payment.confirm_payment(g.conn, admin, int(form("payment_id")))
+            if action == "doc_submit":
+                return document.submit_document(g.conn, admin, case_id, form("doc_type"))
+            if action == "doc_reject":
+                return document.reject_document(g.conn, admin, case_id, form("doc_type"), form("note"))
+            if action == "file":
+                return case_tool.file_case(g.conn, admin, case_id, form("receipt_no"))
+            if action == "result":
+                return case_tool.record_result(g.conn, admin, case_id, form("result"),
+                                               form("permit_until", False) or None)
+            if action == "cancel":
+                return case_tool.transition(g.conn, admin, case_id, State.CANCELLED, form("note"))
+            if action == "note":
+                text = form("note")[:2000]
+                with g.conn:
+                    g.conn.execute("INSERT INTO consultations (case_id, speaker, message, created_at)"
+                                   " VALUES (?, 'admin', ?, ?)", (case_id, text, now()))
+                    audit_log.record(g.conn, admin, "case.note", f"case:{case_id}")
+                return True
+            if action == "deadline":
+                return schedule.add_deadline(g.conn, admin, row["client_id"], form("kind"), form("due_date"),
+                                             case_id, form("note", False) or None)
+            abort(404)
+
+        labels = {"contract": "계약서를 만들었습니다.", "sign": "서명 완료로 기록했습니다.",
+                  "payment": "입금 내역을 기록했습니다. 통장 확인 후 '입금 확인'을 누르세요.",
+                  "confirm": "입금을 확인했습니다. 사건번호가 붙고 서류수집 단계로 넘어갑니다.",
+                  "doc_submit": "서류를 받음으로 기록했습니다.", "doc_reject": "서류를 반려했습니다.",
+                  "file": "접수번호를 기록했습니다.", "result": "결과를 기록했습니다.",
+                  "cancel": "사건을 취소했습니다.", "note": "메모를 남겼습니다.", "deadline": "기한을 등록했습니다."}
+        if action == "token":
+            try:
+                code = portal.issue_token(g.conn, admin, row["client_id"])
+            except expected as e:
+                flash(str(e), "error")
+                return redirect(url_for("case_detail", case_id=case_id))
+            # 접속 코드는 쿠키(flash)에 넣지 않고 이 응답에서 한 번만 보여 줍니다.
+            return case_view(case_id, new_code=code)
+        if action not in labels:
+            abort(404)
+        try:
+            act(run, labels[action])
+        except ValueError as e:      # int() 변환 오류 등
+            flash(str(e), "error")
+        return redirect(url_for("case_detail", case_id=case_id) + f"#{action}")
+
+    # ── 기한 ──────────────────────────────────────────────────────────
+    @app.get("/deadlines")
+    @login_required
+    def deadlines():
+        days = request.args.get("days", "180")
+        days_i = int(days) if days.isdigit() and 0 < int(days) <= 3650 else 180
+        return render_template("admin/deadlines.html", items=schedule.due_within(g.conn, admin, days_i), days=days_i)
+
+    # ── AI 직원 (내부 비서) ───────────────────────────────────────────
+    def get_llm():
+        if llm_state["llm"] is None and llm_state["error"] is None:
+            try:
+                if llm_factory is not None:
+                    llm_state["llm"] = llm_factory()
+                else:
+                    from agent.llm import ClaudeLLM
+                    llm_state["llm"] = ClaudeLLM()
+            except Exception as e:
+                llm_state["error"] = f"{type(e).__name__}: {e}"
+        return llm_state["llm"]
+
+    def my_bot() -> dict:
+        sid = session["sid"]
+        entry = bots.pop(sid, None) or {"bot": None, "log": []}
+        bots[sid] = entry
+        while len(bots) > 20:
+            bots.popitem(last=False)
+        return entry
+
+    @app.route("/assistant", methods=["GET", "POST"])
+    @login_required
+    def assistant():
+        entry = my_bot()
+        llm = get_llm()
+        prefill = ""
+        if request.method == "POST":
+            if request.form.get("reset"):
+                entry.update(bot=None, log=[])
+                return redirect(url_for("assistant"))
+            text = request.form.get("message", "").strip()[:6000]
+            if text and llm is not None:
+                if entry["bot"] is None:
+                    entry["bot"] = Assistant(g.conn, llm)
+                bot = entry["bot"]
+                bot.conn = g.conn
+                try:
+                    r = bot.ask(text)
+                    entry["log"].append({"who": "me", "text": text})
+                    entry["log"].append({"who": "ai", "text": r.text, "warnings": r.warnings,
+                                         "tools": [{"name": t.name, "error": t.is_error,
+                                                    "preview": t.result_preview if t.is_error else ""}
+                                                   for t in r.tools]})
+                except Exception as e:   # API 오류: 대화 초기화
+                    entry["bot"] = None
+                    flash(f"AI 호출에 실패했습니다 ({type(e).__name__}). 대화를 새로 시작합니다.", "error")
+                return redirect(url_for("assistant") + "#end")
+        elif request.args.get("case"):
+            try:
+                row = case_tool.load(g.conn, int(request.args["case"]))
+                first = g.conn.execute("SELECT message FROM consultations WHERE case_id = ? AND speaker = 'client'"
+                                       " ORDER BY id LIMIT 1", (row["id"],)).fetchone()
+                prefill = (f"사건 {row['id']}({row['request_no']}, {row['service_code']}) 웹 상담 신청을 검토해 주세요."
+                           f" 고객 문의: {first[0] if first else '(없음)'}")
+            except (ValueError, case_tool.NotFound):
+                pass
+        return render_template("admin/assistant.html", log=entry["log"], ai_ready=llm is not None,
+                               ai_error=llm_state["error"], prefill=prefill)
+
+    # ── 감사 로그 ─────────────────────────────────────────────────────
+    @app.get("/audit")
+    @login_required
+    def audit():
+        rows = [dict(r) for r in g.conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 300")]
+        return render_template("admin/audit.html", rows=rows)
+
+    return app
