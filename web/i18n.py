@@ -248,3 +248,24 @@ STATES: dict[str, dict[str, str]] = {
 
 def state_label(state: str, lang: str) -> str:
     return STATES.get(lang, {}).get(state, state)
+
+
+# 서류 이름 번역: knowledge/document_names.yaml
+from functools import lru_cache as _lru_cache
+from pathlib import Path as _Path
+
+DOC_NAMES_PATH = _Path(__file__).resolve().parent.parent / "knowledge" / "document_names.yaml"
+
+
+@_lru_cache(maxsize=1)
+def doc_names() -> dict[str, dict[str, str]]:
+    import yaml
+    return yaml.safe_load(DOC_NAMES_PATH.read_text(encoding="utf-8")) or {}
+
+
+def doc_label(name: str, lang: str) -> str:
+    """고객 화면용 서류 이름. 한국어 화면은 원문, 다른 언어는 '번역 (한국어)'. 번역이 없으면 원문."""
+    if lang == "ko":
+        return name
+    tr = (doc_names().get(name) or {}).get(lang)
+    return f"{tr} ({name})" if tr else name

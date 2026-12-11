@@ -202,7 +202,7 @@
       row.className = "doc " + d.status;
       const name = document.createElement("span");
       name.className = "doc-name";
-      name.textContent = d.doc_type;
+      name.textContent = d.label || d.doc_type;
       const st = document.createElement("span");
       st.className = "doc-state";
       st.textContent = (DOC_LABEL[d.status] || d.status) + (d.note ? ` — ${d.note}` : "")
@@ -217,7 +217,7 @@
         const span = document.createElement("span");
         span.textContent = S.upload;
         label.append(input, span);
-        input.addEventListener("change", () => uploadDoc(c.case_id, d.doc_type, input, label, row));
+        input.addEventListener("change", () => uploadDoc(c.case_id, d.doc_type, d.label || d.doc_type, input, label, row));
         row.appendChild(label);
       }
       wrap.appendChild(row);
@@ -225,7 +225,7 @@
     return wrap;
   }
 
-  async function uploadDoc(caseId, docType, input, label, row) {
+  async function uploadDoc(caseId, docType, docLabel, input, label, row) {
     const file = input.files[0];
     if (!file) return;
     const fd = new FormData();
@@ -239,7 +239,7 @@
       try { json = await res.json(); } catch (e) { json = {}; }
       if (res.ok) {
         renderCases(json.cases);
-        if (!$("chat").hidden) addMsg(`${S.upload_ok} (${docType})`, "ai");
+        if (!$("chat").hidden) addMsg(`${S.upload_ok} (${docLabel})`, "ai");
       } else {
         alertBox(json.error || S.err_file, row);
       }

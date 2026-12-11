@@ -27,7 +27,7 @@ from security.roles import Actor, Role
 from tools import case as case_tool
 from tools import document, files, portal, service_catalog
 from web.common import configure
-from web.i18n import LANGS, state_label, t
+from web.i18n import LANGS, doc_label, state_label, t
 
 MAX_MESSAGE = 1500
 HOURLY_LIMIT = 20
@@ -263,7 +263,8 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
             docs = None
             if st["state"] in ("서류수집", "행정사검토"):
                 ups = files.latest_uploads(g.conn, r["id"])
-                docs = [{"doc_type": d["doc_type"], "status": d["status"], "note": d["note"],
+                docs = [{"doc_type": d["doc_type"], "label": doc_label(d["doc_type"], c.lang),
+                         "status": d["status"], "note": d["note"],
                          "file": (ups.get(d["doc_type"]) or {}).get("original_name")}
                         for d in document.check_documents(g.conn, actor, r["id"])["items"]]
             out.append({"case_id": r["id"], "request_no": st["request_no"], "case_no": st["case_no"],

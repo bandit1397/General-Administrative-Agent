@@ -138,3 +138,14 @@ def test_admin_sees_file_and_can_upload(tmp_path):
                                               "file": (io.BytesIO(PNG), "arc.png")}, content_type="multipart/form-data")
     up = files.latest_uploads(conn, cid)["외국인등록증"]
     assert up["actor_role"] == "admin" and up["content_type"] == "image/png"
+
+
+def test_customer_sees_translated_document_names(tmp_path):
+    db = str(tmp_path / "t.db")
+    _, cid, code = collecting_case(connect(db))
+    client = create_app(db_path=db, llm_factory=lambda: ScriptedLLM([])).test_client()
+    client.get("/?lang=en")
+    docs = client.post("/api/login", json={"code": code}, headers=H).json["cases"][0]["docs"]
+    first = docs[0]
+    assert first["doc_type"] == "여권" and first["label"] == "Passport (여권)"
+    assert all(d["label"] != d["doc_type"] for d in docs)      # 모든 서류가 번역됨

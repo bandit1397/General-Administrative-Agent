@@ -1,0 +1,66 @@
+# 서류 이름 번역 (고객 화면 표시용)
+# - 열쇠(왼쪽)는 업무 카드(knowledge/services/*.yaml)의 documents 이름과 글자 하나까지 같아야 합니다.
+# - 고객 화면에는 "번역 (한국어)" 형태로 보여 줍니다. 한국어 원문은 사무실 안내와 맞추기 위해 함께 둡니다.
+# - 새 서류를 업무 카드에 추가하면 여기에도 추가하세요. 빠지면 테스트(test_document_names)가 알려 줍니다.
+# - 베트남어·중국어는 원어민 검수를 권장합니다.
+
+여권:
+  en: Passport
+  vi: Hộ chiếu
+  zh: 护照
+외국인등록증:
+  en: Alien registration card (ARC)
+  vi: Thẻ đăng ký người nước ngoài
+  zh: 外国人登录证
+표준근로계약서:
+  en: Standard employment contract
+  vi: Hợp đồng lao động tiêu chuẩn
+  zh: 标准劳动合同
+사업자등록증 사본:
+  en: Copy of the employer's business registration certificate
+  vi: Bản sao giấy chứng nhận đăng ký kinh doanh (của nơi làm việc)
+  zh: 营业执照复印件（工作单位）
+성적증명서:
+  en: Academic transcript
+  vi: Bảng điểm
+  zh: 成绩证明
+TOPIK 성적표:
+  en: TOPIK score report
+  vi: Bảng điểm TOPIK
+  zh: TOPIK 成绩单
+시간제취업 확인서:
+  en: Part-time work confirmation form (signed by your university)
+  vi: Giấy xác nhận làm thêm (do trường đại học xác nhận)
+  zh: 兼职确认书（由学校确认）
+고용계약서:
+  en: Employment contract
+  vi: Hợp đồng lao động
+  zh: 雇佣合同
+학위증명서:
+  en: Degree certificate
+  vi: Giấy chứng nhận bằng cấp
+  zh: 学位证明
+경력증명서:
+  en: Certificate of work experience
+  vi: Giấy xác nhận kinh nghiệm làm việc
+  zh: 工作经历证明
+고용업체 사업자등록증:
+  en: Employer's business registration certificate
+  vi: Giấy chứng nhận đăng ký kinh doanh của công ty tuyển dụng
+  zh: 雇佣单位营业执照
+고용사유서:
+  en: Employer's statement of reasons for hiring
+  vi: Bản giải trình lý do tuyển dụng (của công ty)
+  zh: 雇佣理由书
+사안 관련 증빙자료:
+  en: Supporting documents for your case
+  vi: Tài liệu chứng minh liên quan đến sự việc
+  zh: 与事由相关的证明材料
+체류지 입증서류:
+  en: Proof of residence (e.g. lease contract)
+  vi: "Giấy tờ chứng minh nơi cư trú (ví dụ: hợp đồng thuê nhà)"
+  zh: 居住地证明材料（如租房合同）
+체류 목적 입증서류 (재학증명서, 재직증명서 등):
+  en: Proof of purpose of stay (certificate of enrollment, certificate of employment, etc.)
+  vi: Giấy tờ chứng minh mục đích lưu trú (giấy xác nhận đang học, giấy xác nhận đang làm việc, v.v.)
+  zh: 滞留目的证明材料（在读证明、在职证明等）
