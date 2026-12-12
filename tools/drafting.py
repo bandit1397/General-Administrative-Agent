@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from datetime import date
+from pathlib import Path
 
 from db.database import from_json, now, to_json
 from security import audit_log
@@ -80,32 +82,70 @@ def _blank(v: str, hint: str = "") -> str:
     return v or ("______________" + (f" ({hint})" if hint else ""))
 
 
+POA_FORM = Path(__file__).resolve().parent.parent / "knowledge" / "forms" / "poa.txt"
+POA_DEFAULT = """위  임  장
+
+[위임인]
+성명 | {위임인_성명}
+국적 | {위임인_국적}
+외국인등록번호 | ______________ (원본 확인 후 기재)
+연락처 | {위임인_연락처}
+
+[수임인 (대리인)]
+성명 | {행정사} (행정사)
+행정사 등록번호 | {등록번호}
+사무소 | {사무소}
+주소 | {사무소_주소}
+연락처 | {사무소_연락처}
+
+위임인은 위 사람을 대리인으로 정하고, {관할관서}에 하는 {업무} 신청에 관하여 신청서 작성 및 제출, \
+보완 서류 제출, 수수료 납부, 처리 결과 및 관련 서류의 수령에 관한 모든 권한을 위임합니다.
+{고객언어_위임문}
+
+{날짜}
+
+위임인  {위임인_성명}  ____________ (서명)
+
+{관할관서} 귀중"""
+
+
+class _Keep(dict):
+    """틀에 모르는 {이름}이 있으면 그대로 둡니다."""
+    def __missing__(self, key):
+        return "{" + key + "}"
+
+
+def _poa_form() -> str:
+    try:
+        lines = POA_FORM.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+    except OSError:
+        return POA_DEFAULT
+    text = "\n".join(l for l in lines if not l.startswith("#")).strip()
+    return text or POA_DEFAULT
+
+
+def dot_date(d: date | None = None) -> str:
+    d = d or date.today()
+    return f"{d.year}. {d.month}. {d.day}."
+
+
 def poa(f: dict, agent: str, today: str) -> str:
+    """사무실 위임장 틀(knowledge/forms/poa.txt)을 사건 정보로 채웁니다."""
     o, c = _office(), f["client"]
+    code = f["row"]["service_code"]
+    work = f["card"]["name_ko"]
+    if APPLICATION.get(code, work) != work:
+        work += f"({APPLICATION[code]})"
     lang_line = POA_LINE.get(c["language"])
-    lines = [
-        "위 임 장", "",
-        "■ 위임인 (신청인)",
-        f"  성명: {c['name']}",
-        f"  국적: {_value(c['nationality'])}",
-        "  외국인등록번호(없으면 여권번호): ______________ (원본 확인 후 기재)",
-        f"  연락처: {_blank(f['phone'])}", "",
-        "■ 수임인 (대리인)",
-        f"  사무소: {o['office']}",
-        f"  행정사: {agent}  (행정사 등록번호: {_blank(o['reg_no'])})",
-        f"  주소: {_blank(o['address'])}",
-        f"  연락처: {_blank(o['phone'])}", "",
-        "■ 위임 사항",
-        "  위임인은 위 수임인에게 다음 사무와 이에 따르는 행위를 위임합니다.",
-        f"  1. {f['card']['name_ko']}" + (f" ({APPLICATION[f['row']['service_code']]})"
-                                          if APPLICATION.get(f['row']['service_code'], f['card']['name_ko']) != f['card']['name_ko'] else "")
-        + " 관련 서류의 작성 및 제출 대행",
-        "  2. 보완 서류의 제출 및 처리 결과의 수령", "",
-    ]
-    if lang_line:
-        lines += [f"  ({lang_line})", ""]
-    lines += [today, "", f"위임인  {c['name']}  ____________ (서명)"]
-    return "\n".join(lines)
+    values = _Keep({
+        "위임인_성명": c["name"], "위임인_국적": _value(c["nationality"]), "위임인_연락처": _blank(f["phone"]),
+        "행정사": agent, "등록번호": _blank(o["reg_no"]), "사무소": o["office"],
+        "사무소_주소": _blank(o["address"]), "사무소_연락처": _blank(o["phone"]),
+        "업무": work, "고객언어_위임문": f"({lang_line})" if lang_line else "", "날짜": today,
+        "관할관서": os.environ.get("GAA_IMMIGRATION_OFFICE", "").strip() or f"{MARK}: 관할 출입국·외국인관서]",
+    })
+    body = _poa_form().format_map(values)
+    return re.sub(r"\n{3,}", "\n\n", body).strip()
 
 
 def form_sheet(f: dict) -> str:
@@ -202,11 +242,12 @@ def make_draft(conn: sqlite3.Connection, actor: Actor, case_id: int, kind: str, 
     """초안을 만들어 저장하고 ID를 돌려줍니다."""
     instruction = _check(conn, actor, case_id, kind, instruction)
     f = _facts(conn, actor, case_id)
+    today_given = today is not None
     today = today or date.today().strftime("%Y년 %m월 %d일")
     warnings, ai_used = [], False
     title = KINDS[kind]
     if kind == "poa":
-        body = poa(f, actor.actor_id, today)
+        body = poa(f, actor.actor_id, today if today_given else dot_date())
     elif kind == "form":
         body = form_sheet(f)
     else:

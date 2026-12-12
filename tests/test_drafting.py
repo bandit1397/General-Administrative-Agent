@@ -37,11 +37,26 @@ def test_only_after_approval_and_admin_only(conn):
 def test_poa_filled_without_id_numbers(conn, monkeypatch):
     monkeypatch.setenv("GAA_OFFICE_NAME", "테스트 사무소")
     cid = approved_case(conn)
-    d = drafting.get(conn, ADMIN, cid, drafting.make_draft(conn, ADMIN, cid, "poa", today="2026년 12월 12일"))
-    assert d["body"].startswith("위 임 장") and "Tran Thi Lan" in d["body"] and "테스트 사무소" in d["body"]
-    assert "체류기간 연장허가" in d["body"] and "Tôi ủy quyền" in d["body"] and "M12345678" not in d["body"]
+    d = drafting.get(conn, ADMIN, cid, drafting.make_draft(conn, ADMIN, cid, "poa", today="2026. 12. 12."))
+    assert d["body"].startswith("위  임  장") and "성명 | Tran Thi Lan" in d["body"] and "사무소 | 테스트 사무소" in d["body"]
+    assert "체류기간 연장허가 신청에 관하여" in d["body"] and "Tôi ủy quyền" in d["body"] and "M12345678" not in d["body"]
     assert "(체류기간 연장허가)" not in d["body"]                     # 업무명과 신청 구분이 같으면 한 번만
-    assert d["open_marks"] == 0 and not d["ai_used"]
+    assert d["open_marks"] == 2 and not d["ai_used"]                  # 관할 출입국·외국인관서 (본문, 귀중)
+    monkeypatch.setenv("GAA_IMMIGRATION_OFFICE", "서울출입국·외국인청")
+    d = drafting.get(conn, ADMIN, cid, drafting.make_draft(conn, ADMIN, cid, "poa", today="2026. 12. 12."))
+    assert d["open_marks"] == 0 and d["body"].endswith("서울출입국·외국인청 귀중")
+
+
+def test_poa_uses_office_form_file(conn, monkeypatch, tmp_path):
+    form = tmp_path / "poa.txt"
+    form.write_text("# 설명 줄\n위 임 장 (사무소용)\n성명 | {위임인_성명}\n모르는칸 {없는이름}\n{날짜}\n", encoding="utf-8")
+    monkeypatch.setattr(drafting, "POA_FORM", form)
+    cid = approved_case(conn)
+    d = drafting.get(conn, ADMIN, cid, drafting.make_draft(conn, ADMIN, cid, "poa", today="2026. 12. 12."))
+    assert d["body"] == "위 임 장 (사무소용)\n성명 | Tran Thi Lan\n모르는칸 {없는이름}\n2026. 12. 12."
+    form.write_text("# 설명만\n", encoding="utf-8")                       # 비면 기본 틀
+    d = drafting.get(conn, ADMIN, cid, drafting.make_draft(conn, ADMIN, cid, "poa"))
+    assert d["body"].startswith("위  임  장") and re.search(r"\n\d{4}\. \d{1,2}\. \d{1,2}\.\n", d["body"])
 
 
 def test_form_sheet_marks_missing_values(conn):

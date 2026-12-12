@@ -8,8 +8,18 @@
 <body>
 <div class="toolbar"><button type="button" class="print">인쇄 · PDF로 저장</button>
   <span>{% if d.status != 'final' %}확정 전 초안입니다 — 인쇄물에 '초안' 표시가 들어갑니다.{% else %}확정본 (v{{ d.version }}){% endif %}</span></div>
-<main class="page {% if d.status != 'final' %}draft{% endif %}">
+<main class="page {% if d.status != 'final' %}draft{% endif %} kind-{{ d.kind }}">
+{% if d.kind == 'poa' %}
+  {% for b in blocks %}
+    {% if b.type == 'title' %}<h1>{{ b.text }}</h1>
+    {% elif b.type == 'heading' %}<h2>{{ b.text }}</h2>
+    {% elif b.type == 'table' %}<table class="form"><tr class="head"><th>구분</th><td>내용</td></tr>{% for label, value in b.rows %}<tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}</table>
+    {% elif b.type == 'blank' %}<div class="gap"></div>
+    {% else %}<p class="{{ b.align or '' }}{% if b.to %} to{% endif %}">{{ b.text }}</p>{% endif %}
+  {% endfor %}
+{% else %}
 <pre>{{ d.body }}</pre>
+{% endif %}
 </main>
 <script src="{{ url_for('static', filename='admin.js') }}"></script>
 </body>

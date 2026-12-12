@@ -56,6 +56,21 @@ def test_download_from_admin(tmp_path):
     res = app.get(f"/cases/{r['case_id']}/drafts/{did}/docx")
     assert res.status_code == 200 and res.mimetype.endswith("wordprocessingml.document")
     assert unquote(res.headers["Content-Disposition"]).endswith("위임장_초안.docx")
-    assert "위 임 장" in parts(res.data)["word/document.xml"]
+    doc = parts(res.data)
+    assert "위  임  장" in doc["word/document.xml"] and "<w:tbl>" in doc["word/document.xml"]
+    assert 'w:eastAsia="바탕"' in doc["word/styles.xml"]                                     # 사무실 서식 글꼴
     assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'doc.export'").fetchone()[0] == 1
     assert app.get(f"/cases/{r['case_id']}/drafts/999/docx").status_code == 404
+    page = app.get(f"/cases/{r['case_id']}/drafts/{did}/print").get_data(as_text=True)
+    assert '<table class="form">' in page and "<th>성명</th><td>Lan</td>" in page and 'class="center to"' in page
+
+
+def test_poa_layout_blocks():
+    from tools import doc_layout
+    body = "위  임  장\n\n[위임인]\n성명 | Lan\n국적 | Vietnam\n\n위임인은 위임합니다.\n\n2026. 12. 12.\n\n위임인  Lan  ____ (서명)\n\n서울출입국·외국인청 귀중"
+    b = [x for x in doc_layout.blocks(body, "poa") if x["type"] != "blank"]
+    assert [x["type"] for x in b] == ["title", "heading", "table", "para", "para", "para", "para"]
+    assert b[2]["rows"] == [("성명", "Lan"), ("국적", "Vietnam")]
+    assert [x.get("align") for x in b[3:]] == ["both", "center", "right", "center"] and b[-1]["bold"]
+    other = doc_layout.blocks("사유서\n성명 | 그대로 글", "statement")
+    assert other[1] == {"type": "para", "text": "성명 | 그대로 글", "bold": False}         # 다른 서류는 표로 바꾸지 않음

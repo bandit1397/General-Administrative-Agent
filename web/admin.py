@@ -28,7 +28,7 @@ from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
 from security.output_guard import check_output
 from security.roles import Actor, Role
-from tools import (approval, briefing, case as case_tool, docx_export, manual_ai, prompts, contract, document, drafting, files, mailer, messages as msg_tool, payment,
+from tools import (approval, briefing, case as case_tool, doc_layout, docx_export, manual_ai, prompts, contract, document, drafting, files, mailer, messages as msg_tool, payment,
                    portal,
                    reminders, schedule,
                    service_catalog)
@@ -560,7 +560,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             abort(404)
         audit_log.record(g.conn, admin, "doc.print", f"case:{case_id}", {"draft_id": draft_id, "status": d["status"]})
         g.conn.commit()
-        return render_template("admin/print_doc.html", d=d)
+        return render_template("admin/print_doc.html", d=d, blocks=doc_layout.blocks(d["body"], d["kind"]))
 
     @app.get("/cases/<int:case_id>/drafts/<int:draft_id>/docx")
     @login_required
@@ -571,7 +571,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         except (LookupError, case_tool.NotFound):
             abort(404)
         draft = d["status"] != "final"
-        data = docx_export.build_docx(d["title"], d["body"], draft, office)
+        data = docx_export.build_docx(d["title"], d["body"], draft, office, d["kind"])
         audit_log.record(g.conn, admin, "doc.export", f"case:{case_id}",
                          {"draft_id": draft_id, "status": d["status"], "format": "docx"})
         g.conn.commit()

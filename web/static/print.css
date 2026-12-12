@@ -11,3 +11,17 @@ body { margin: 0; background: #e9ecf1; font-family: "Malgun Gothic", "Apple SD G
   .page { margin: 0; width: auto; min-height: 0; padding: 0; }
   @page { size: A4; margin: 22mm 20mm; }
 }
+
+/* 위임장: 사무실 서식 모양 (바탕체, 표) */
+.kind-poa { font: 12pt/1.6 "Batang", "바탕", "AppleMyungjo", serif; }
+.kind-poa h1 { text-align: center; font-size: 20pt; margin: 0 0 14pt; letter-spacing: 0.2em; }
+.kind-poa h2 { font-size: 12pt; margin: 8pt 0 4pt; }
+.kind-poa table.form { width: 100%; border-collapse: collapse; font-size: 10.5pt; }
+.kind-poa table.form th, .kind-poa table.form td { border: 1px solid #000; padding: 3px 6px; text-align: left; font-weight: normal; }
+.kind-poa table.form th { width: 30%; }
+.kind-poa table.form tr.head th, .kind-poa table.form tr.head td { background: #e7e6e6; }
+.kind-poa p { margin: 0; text-align: justify; word-break: keep-all; }
+.kind-poa p.center { text-align: center; }
+.kind-poa p.right { text-align: right; }
+.kind-poa p.to { font-size: 14pt; font-weight: bold; margin-top: 12pt; }
+.kind-poa .gap { height: 1.2em; }
