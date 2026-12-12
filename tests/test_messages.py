@@ -181,3 +181,32 @@ def test_admin_thread_auto_refresh(tmp_path):
     assert admin.get("/cases/9999/thread").status_code == 404
     anon = create_admin_app(db_path=db, password_hash=generate_password_hash("pw")).test_client()
     assert anon.get(f"/cases/{r['case_id']}/thread").status_code in (302, 401)
+
+
+def test_dashboard_live_refresh_keeps_idle_logout_and_flash(tmp_path):
+    """오늘 할 일 자동 새로고침: 새 메시지 반영, 화면 메시지(flash)를 먹지 않음, 자리 비움 로그아웃 유지."""
+    import time
+    db = str(tmp_path / "d.db")
+    conn = connect(db)
+    r, client_actor = inquiry(conn)
+    admin, _ = login_admin(db)
+    page = admin.get("/").get_data(as_text=True)
+    assert 'data-live="/?live=1"' in page
+    messages.send(conn, client_actor, r["case_id"], "Xin chào lần nữa")
+    res = admin.get("/?live=1", headers={"X-Poll": "1"})
+    assert res.headers["Cache-Control"] == "no-store" and "Xin chào lần nữa" in res.get_data(as_text=True)
+
+    with admin.session_transaction() as s:                       # 다른 화면에서 남긴 안내 메시지
+        s["_flashes"] = [("ok", "보냈습니다-표시")]
+    assert "보냈습니다-표시" not in admin.get("/?live=1", headers={"X-Poll": "1"}).get_data(as_text=True)
+    assert "보냈습니다-표시" in admin.get("/").get_data(as_text=True)  # 사람이 연 화면에는 그대로 보임
+
+    with admin.session_transaction() as s:
+        s["seen"] = time.time() - 29 * 60
+    admin.get("/?live=1", headers={"X-Poll": "1"})
+    admin.get(f"/cases/{r['case_id']}/thread", headers={"X-Poll": "1"})
+    with admin.session_transaction() as s:
+        assert time.time() - s["seen"] > 28 * 60                # 자동 불러오기는 사용 시간으로 치지 않음
+        s["seen"] = time.time() - 31 * 60
+    res = admin.get("/?live=1", headers={"X-Poll": "1"})
+    assert res.status_code == 302 and "/login" in res.headers["Location"]

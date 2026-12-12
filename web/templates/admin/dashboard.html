@@ -2,6 +2,8 @@
 {% block title %}오늘 할 일{% endblock %}
 {% block body %}
 <h1>오늘 할 일</h1>
+<p class="muted small">이 화면을 열어 두면 30초마다 자동으로 새로 불러옵니다. <span class="poll-note"></span></p>
+<div id="live" data-live="{{ url_for('dashboard', live=1) }}">
 <div class="stats">
   <a class="stat {% if approvals %}hot{% endif %}" href="{{ url_for('approvals') }}"><b>{{ approvals|length }}</b>승인 대기</a>
   <a class="stat {% if unread %}hot{% endif %}" href="#unread"><b>{{ unread|sum(attribute='n') }}</b>새 고객 메시지</a>
@@ -86,4 +88,5 @@
   <h2>단계별 사건 수</h2>
   <div class="chips">{% for s, n in counts %}<a href="{{ url_for('cases', state=s) }}" class="chip {% if n %}on{% endif %}">{{ s }} <b>{{ n }}</b></a>{% endfor %}</div>
 </section>
+</div>
 {% endblock %}

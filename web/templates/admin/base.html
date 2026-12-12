@@ -25,9 +25,11 @@
 </header>
 {% endif %}
 <main class="page">
+{% if not live_poll %}
   {% for cat, msg in get_flashed_messages(with_categories=true) %}
     <p class="flash {{ cat }}" role="status">{{ msg }}</p>
   {% endfor %}
+  {% endif %}
   {% block body %}{% endblock %}
 </main>
 <script src="{{ url_for('static', filename='admin.js') }}"></script>

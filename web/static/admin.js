@@ -30,7 +30,7 @@ document.querySelectorAll("button.print").forEach((b) => b.addEventListener("cli
   async function poll() {
     if (document.hidden) return;
     try {
-      const res = await fetch(box.dataset.poll, { credentials: "same-origin", cache: "no-store" });
+      const res = await fetch(box.dataset.poll, { credentials: "same-origin", cache: "no-store", headers: { "X-Poll": "1" } });
       if (res.redirected || !res.ok) {           // 로그인이 풀렸거나 사건이 없음: 멈춤
         clearInterval(timer);
         if (note) note.textContent = "자동 불러오기를 멈췄습니다. 새로고침해 주세요.";
@@ -51,4 +51,39 @@ document.querySelectorAll("button.print").forEach((b) => b.addEventListener("cli
   poll();
   timer = setInterval(poll, 20000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+})();
+
+// 오늘 할 일: 30초마다 새로 불러옵니다(창이 보일 때만, 바뀐 것이 있을 때만 다시 그림).
+// 자동 불러오기는 '사용 중'으로 치지 않으므로 자리를 비우면 원래대로 자동 로그아웃됩니다.
+(() => {
+  const live = document.getElementById("live");
+  if (!live || !live.dataset.live) return;
+  const note = document.querySelector(".poll-note");
+  let last = null;
+  let timer = null;
+  async function refresh() {
+    if (document.hidden) return;
+    try {
+      const res = await fetch(live.dataset.live, { credentials: "same-origin", cache: "no-store", headers: { "X-Poll": "1" } });
+      if (res.redirected || !res.ok) {
+        clearInterval(timer);
+        if (note) note.textContent = "자동 새로고침을 멈췄습니다(로그인이 풀렸을 수 있음). 새로고침해 주세요.";
+        return;
+      }
+      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const fresh = doc.getElementById("live");
+      if (!fresh) return;
+      const html = fresh.innerHTML;
+      if (last !== null && html !== last) {
+        live.innerHTML = html;
+        if (note) note.textContent = "방금 새로 불러왔습니다 (" + new Date().toLocaleTimeString("ko-KR") + ").";
+      }
+      last = html;
+    } catch (e) {
+      if (note) note.textContent = "연결이 끊겨 잠시 뒤 다시 시도합니다.";
+    }
+  }
+  refresh();
+  timer = setInterval(refresh, 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 })();

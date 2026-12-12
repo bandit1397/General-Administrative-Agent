@@ -99,7 +99,8 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             if not session.get("admin") or time.time() - last > IDLE_SECONDS:
                 session.pop("admin", None)
                 return redirect(url_for("login", next=request.path))
-            session["seen"] = time.time()
+            if request.headers.get("X-Poll") != "1":   # 자동 불러오기는 '사용 중'으로 치지 않음(자리 비움 자동 로그아웃 유지)
+                session["seen"] = time.time()
             return view(*a, **kw)
         return wrapper
 
@@ -199,8 +200,9 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
     def dashboard():
         counts = dict(g.conn.execute("SELECT state, COUNT(*) FROM cases GROUP BY state").fetchall())
         reminders.make_drafts(g.conn, admin, office=office)
-        return render_template(
-            "admin/dashboard.html",
+        live = request.args.get("live") == "1"         # 자동 새로고침: 화면 메시지(flash)를 건드리지 않음
+        resp = app.make_response(render_template(
+            "admin/dashboard.html", live_poll=live,
             inquiries=portal.web_inquiries(g.conn, admin),
             approvals=approval.pending(g.conn, admin),
             payments=awaiting_payments(),
@@ -210,7 +212,9 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             reminder_drafts=reminders.listing(g.conn, admin, "draft"),
             unread=msg_tool.unread_for_admin(g.conn),
             counts=[(s.value, counts.get(s.value, 0)) for s in State],
-        )
+        ))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     # ── 승인함 ────────────────────────────────────────────────────────
     @app.get("/approvals")
