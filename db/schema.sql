@@ -186,7 +186,9 @@ CREATE TABLE IF NOT EXISTS case_messages (
     id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES cases(id),
     sender TEXT NOT NULL CHECK (sender IN ('client','admin')), author TEXT NOT NULL,
     lang TEXT NOT NULL, body TEXT NOT NULL, body_ko TEXT, body_client TEXT,
-    translated INTEGER NOT NULL DEFAULT 0, read_at TEXT, created_at TEXT NOT NULL);
+    translated INTEGER NOT NULL DEFAULT 0, read_at TEXT, created_at TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'chat',   -- chat 일반 / request 서류 요청 / guide 절차·서류 안내 / upload 고객 서류 제출 알림
+    docs TEXT);                          -- 요청·안내한 서류 목록(JSON). 고객 화면에서 바로 올리기 버튼이 붙습니다.
 CREATE INDEX IF NOT EXISTS idx_case_messages_case ON case_messages(case_id, id);
 
 -- 이메일 송수신 기록 (대화창 메시지를 메일로 보내고, 고객 답장을 가져옴)
@@ -203,3 +205,9 @@ CREATE TABLE IF NOT EXISTS drafted_docs (
     created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     finalized_by TEXT, finalized_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_drafted_docs_case ON drafted_docs(case_id, id);
+
+-- AI 사건 요약 (상담 정보·상담 기록·대화창을 반영). 승인함과 사건 화면에 최신 요약을 보여 줍니다.
+CREATE TABLE IF NOT EXISTS case_briefs (
+    id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES cases(id), body TEXT NOT NULL,
+    ai_used INTEGER NOT NULL DEFAULT 0, created_by TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_case_briefs_case ON case_briefs(case_id, id);

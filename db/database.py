@@ -26,6 +26,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "email" not in cols:
         conn.execute("ALTER TABLE clients ADD COLUMN email TEXT")
         conn.commit()
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(case_messages)")}
+    if cols and "kind" not in cols:
+        conn.execute("ALTER TABLE case_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'")
+        conn.execute("ALTER TABLE case_messages ADD COLUMN docs TEXT")
+        conn.commit()
 
 
 def now() -> str:

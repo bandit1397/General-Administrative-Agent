@@ -230,6 +230,7 @@
         o.textContent = `${S.talk_orig}: ${m.original}`;
         b.appendChild(o);
       }
+      if (m.docs && m.docs.length) b.appendChild(renderReqDocs(c, m));
       list.appendChild(b);
     });
     wrap.appendChild(list);
@@ -256,6 +257,47 @@
     }
     setTimeout(() => { list.scrollTop = list.scrollHeight; }, 0);
     return wrap;
+  }
+
+  // 행정사가 요청·안내한 서류: 메시지 안에서 바로 올리기
+  function renderReqDocs(c, m) {
+    const box = document.createElement("div");
+    box.className = "req-docs";
+    const t = document.createElement("div");
+    t.className = "who";
+    t.textContent = m.kind === "request" ? S.talk_req : S.talk_guide;
+    box.appendChild(t);
+    m.docs.forEach((d) => {
+      const row = document.createElement("div");
+      row.className = "doc " + d.status;
+      const name = document.createElement("span");
+      name.className = "doc-name";
+      name.textContent = d.label || d.doc_type;
+      const st = document.createElement("span");
+      st.className = "doc-state";
+      st.textContent = DOC_LABEL[d.status] || d.status;
+      row.append(name, st);
+      if (c.can_upload && d.status !== "accepted") {
+        const label = document.createElement("label");
+        label.className = "upload";
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "application/pdf,image/jpeg,image/png";
+        const span = document.createElement("span");
+        span.textContent = S.upload;
+        label.append(input, span);
+        input.addEventListener("change", () => uploadDoc(c.case_id, d.doc_type, d.label || d.doc_type, input, label, row));
+        row.appendChild(label);
+      }
+      box.appendChild(row);
+    });
+    if (!c.can_upload && m.docs.some((d) => d.status !== "accepted" && d.status !== "submitted")) {
+      const p = document.createElement("p");
+      p.className = "muted small";
+      p.textContent = S.upload_later;
+      box.appendChild(p);
+    }
+    return box;
   }
 
   const DOC_LABEL = { "미제출": S.doc_missing, submitted: S.doc_submitted, accepted: S.doc_accepted,

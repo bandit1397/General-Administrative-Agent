@@ -46,6 +46,8 @@
         {% if m.untranslated %}<p class="orig warn">번역 없음 — 원문 그대로입니다.</p>{% endif %}
         {% if m.sent_untranslated %}<p class="orig warn">번역 없음 — 고객에게 한국어 원문이 보였습니다.</p>{% endif %}
         {% if m.mine and m.other_side and m.other_side != m.text %}<p class="orig">고객에게 보인 번역: {{ m.other_side }}</p>{% endif %}
+        {% if m.docs and m.kind != 'upload' %}<p class="req-docs">{{ '서류 요청' if m.kind == 'request' else '안내한 서류' }}:
+          {% for d in m.docs %}<span class="tag {% if d.status == 'rejected' %}warn{% elif d.status in ('submitted','accepted') %}good{% endif %}">{{ d.doc_type }} · {{ {'submitted':'제출','accepted':'확인','rejected':'반려','미제출':'미제출'}.get(d.status, d.status) }}</span> {% endfor %}</p>{% endif %}
       </div>
     {% else %}
       <p class="muted">아직 주고받은 메시지가 없습니다.</p>
@@ -55,7 +57,12 @@
     <p class="muted">종료된 사건이라 메시지를 보낼 수 없습니다.</p>
   {% else %}
   <form method="post" action="{{ url_for('case_message', case_id=s.case_id) }}">{{ token() }}
-    <textarea name="text" rows="5" maxlength="2000" placeholder="고객에게 보낼 질문이나 안내를 한국어로 쓰세요." required>{{ talk_draft or '' }}</textarea>
+    <textarea name="text" rows="{{ 12 if talk_kind == 'guide' else 5 }}" maxlength="2000" placeholder="고객에게 보낼 질문이나 안내를 한국어로 쓰세요." required>{{ talk_draft or '' }}</textarea>
+    {% if talk_kind == 'guide' %}
+      <input type="hidden" name="kind" value="guide">
+      {% for d in talk_docs %}<input type="hidden" name="docs" value="{{ d }}">{% endfor %}
+      <p class="muted small">절차·서류 안내문입니다. 보내면 고객 화면의 이 메시지에 서류 {{ talk_docs|length }}개의 올리기 버튼이 붙습니다(서류수집 단계부터 올릴 수 있음).</p>
+    {% endif %}
     <label class="check"><input type="checkbox" name="by_email" value="1"
         {% if client_email and mail_ready %}checked{% endif %}{% if not client_email or not mail_ready %} disabled{% endif %}>
       이메일로도 보내기
@@ -63,14 +70,45 @@
     <div class="row">
       <button class="primary">보내기</button>
       <button formaction="{{ url_for('case_suggest', case_id=s.case_id) }}" formnovalidate>AI 질문 초안 만들기</button>
+      <button formaction="{{ url_for('case_guide', case_id=s.case_id) }}" formnovalidate>AI 절차·서류 안내문 만들기</button>
     </div>
   </form>
+  <details class="docreq" id="docreq" {% if st.value == '서류수집' %}open{% endif %}>
+    <summary>대화창으로 서류 요청하기</summary>
+    <form method="post" action="{{ url_for('case_docrequest', case_id=s.case_id) }}">{{ token() }}
+      <p class="muted small">고른 서류가 메시지에 붙고, 고객 화면의 그 메시지에서 바로 올릴 수 있습니다. 제출하면 이 대화창에 '서류 제출' 알림이 옵니다.</p>
+      <div class="doc-choices">
+      {% set dstat = {} %}{% for d in docs['items'] %}{% set _ = dstat.update({d.doc_type: d.status}) %}{% endfor %}
+      {% for d in doc_choices %}
+        <label class="check"><input type="checkbox" name="docs" value="{{ d }}" {% if dstat.get(d) not in ('submitted', 'accepted') %}checked{% endif %}>
+          {{ d }} <span class="muted small">{{ {'submitted':'제출','accepted':'확인','rejected':'반려','미제출':'미제출'}.get(dstat.get(d, '미제출'), '') }}</span></label>
+      {% endfor %}
+      </div>
+      <label>안내 문구 (선택)<input name="note" maxlength="500" placeholder="비우면 '아래 서류를 고객 창구에서 올려 주세요.'"></label>
+      <label class="check"><input type="checkbox" name="by_email" value="1" {% if not client_email or not mail_ready %}disabled{% endif %}> 이메일로도 보내기</label>
+      <button>서류 요청 보내기</button>
+    </form>
+  </details>
   <div class="row send">
     <textarea id="notify-{{ s.case_id }}" class="sr" readonly>{{ notify_text }}</textarea>
     <button type="button" class="copy" data-target="notify-{{ s.case_id }}">고객 알림 문구 복사</button>
     <span class="muted small">새 메시지가 있다고 카카오톡·문자로 알릴 때 붙여 넣으세요.</span>
   </div>
   {% endif %}
+</section>
+
+<section class="card" id="brief">
+  <h2>AI 사건 요약</h2>
+  {% if brief %}
+    <p class="muted small">{{ brief.at }} · {{ 'AI 작성' if brief.by == 'AI' else '기본 요약(AI 없음)' }} · {{ brief.author }}
+      {% if brief.newer_messages %}<span class="tag warn">이후 새 메시지 {{ brief.newer_messages }}건</span>{% endif %}</p>
+    <p class="brief">{{ brief.text }}</p>
+  {% else %}
+    <p class="muted">상담 정보·상담 기록·고객과의 대화를 읽고 수임 판단용 요약을 만듭니다.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('case_summary', case_id=s.case_id) }}">{{ token() }}
+    <button>{{ '요약 다시 만들기' if brief else 'AI 요약 만들기' }}</button></form>
+  <p class="muted small">참고용입니다. 허가 여부 판단은 행정사가 합니다.</p>
 </section>
 
 <section class="card">
@@ -141,7 +179,8 @@
     <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='submit_approval') }}" class="intake" id="submit_approval">{{ token() }}
       <h3>③ 승인함에 올리기</h3>
       <label class="wide">상담 요약 (승인함에 표시됩니다)
-        <textarea name="summary" rows="3" maxlength="1000" required placeholder="예: 인천대 3학년, TOPIK 4급, 방학 중 음식점 근무 희망. 근로계약서 확인 필요."></textarea></label>
+        <textarea name="summary" rows="{{ 6 if brief else 3 }}" maxlength="1000" required placeholder="예: 인천대 3학년, TOPIK 4급, 방학 중 음식점 근무 희망. 근로계약서 확인 필요.">{{ brief.text[:1000] if brief else '' }}</textarea></label>
+      {% if brief %}<p class="muted small">위 'AI 사건 요약'을 넣어 두었습니다. 고친 뒤 올리세요.</p>{% endif %}
       <button class="primary">승인함에 올리기</button>
     </form>
     <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='requote') }}" class="inline">{{ token() }}
@@ -187,7 +226,9 @@
             {% if d.status in ('submitted', 'accepted') %}
               <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='doc_reject') }}" class="inline">{{ token() }}
                 <input type="hidden" name="doc_type" value="{{ d.doc_type }}">
-                <input name="note" placeholder="반려 사유" required maxlength="200"><button class="danger">반려</button></form>
+                <input name="note" placeholder="반려 사유" required maxlength="200">
+                <label class="check small"><input type="checkbox" name="notify" value="1" checked> 대화창으로 다시 요청</label>
+                <button class="danger">반려</button></form>
             {% elif st.value == '서류수집' %}
               <form method="post" action="{{ url_for('case_action', case_id=s.case_id, action='doc_submit') }}" class="inline" enctype="multipart/form-data">{{ token() }}
                 <input type="hidden" name="doc_type" value="{{ d.doc_type }}">

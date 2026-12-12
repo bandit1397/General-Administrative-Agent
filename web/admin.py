@@ -24,7 +24,7 @@ from agent.llm import LLM
 from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
 from security.roles import Actor, Role
-from tools import (approval, case as case_tool, contract, document, drafting, files, mailer, messages as msg_tool, payment,
+from tools import (approval, briefing, case as case_tool, contract, document, drafting, files, mailer, messages as msg_tool, payment,
                    portal,
                    reminders, schedule,
                    service_catalog)
@@ -216,6 +216,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         for a in items:
             q = contract.latest_quotation(g.conn, a["case_id"])
             a["quote"] = dict(q) if q else None
+            a["brief"] = briefing.latest_summary(g.conn, a["case_id"])
         return render_template("admin/approvals.html", items=items)
 
     @app.post("/approvals/<int:approval_id>")
@@ -259,11 +260,16 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         drafts = session.get("msg_draft") or {}
         draft = drafts.pop(str(case_id), None)
         session["msg_draft"] = drafts
+        if isinstance(draft, str):          # 이전 형식
+            draft = {"text": draft}
+        draft = draft or {}
         return render_template(
             "admin/case.html",
             s=status, st=st, card=card, intake=intake, new_code=new_code,
             talk=msg_tool.thread(g.conn, admin, case_id), talk_closed=row["state"] in msg_tool.CLOSED,
-            talk_draft=draft, talk_lang=client_lang,
+            talk_draft=draft.get("text"), talk_docs=draft.get("docs") or [], talk_kind=draft.get("kind", "chat"),
+            talk_lang=client_lang, brief=briefing.latest_summary(g.conn, case_id),
+            doc_choices=card.get("documents", []),
             client_email=mailer.client_email(g.conn, case_id)[0],
             drafts=drafting.listing(g.conn, admin, case_id), draft_kinds=drafting.KINDS,
             can_draft=row["state"] in drafting.WORKING, has_form=row["service_code"] in drafting.APPLICATION, notify_text=msg_tool.notify_text(client_lang, office),
@@ -299,19 +305,16 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             abort(404)
 
     # ── 고객과 대화 ───────────────────────────────────────────────────
-    @app.post("/cases/<int:case_id>/messages")
-    @login_required
-    def case_message(case_id: int):
+    def send_to_client(case_id: int, text: str, ok: str, kind: str = "chat", docs: list[str] | None = None,
+                       by_email: bool = False):
+        """대화창으로 보내고, 고르면 이메일로도 보냅니다. 실패하면 None."""
         llm = get_llm()
-        text = request.form.get("text", "")
-        result = act(lambda: msg_tool.send(g.conn, admin, case_id, text, msg_tool.make_translator(llm)),
-                     "메시지를 보냈습니다. 고객이 고객 창구에 로그인하면 보입니다.")
+        result = act(lambda: msg_tool.send(g.conn, admin, case_id, text, msg_tool.make_translator(llm), kind, docs), ok)
         if result is None:
-            _keep_draft(case_id, text)
-            return redirect(url_for("case_detail", case_id=case_id) + "#talk")
+            return None
         if result is not True and result["needs_translation"] and not result["translated"]:
             flash("AI 번역을 쓸 수 없어 한국어 원문만 전달했습니다.", "error")
-        if request.form.get("by_email") and result is not True:
+        if by_email and result is not True:
             if mail is None:
                 flash("메일 설정이 없어 이메일은 보내지 않았습니다. README의 '이메일 설정'을 참고하세요.", "error")
             else:
@@ -320,6 +323,52 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
                     flash(f"{to} 로 이메일도 보냈습니다.", "ok")
                 except mailer.MailError as e:
                     flash(str(e), "error")
+        return result
+
+    @app.post("/cases/<int:case_id>/messages")
+    @login_required
+    def case_message(case_id: int):
+        text = request.form.get("text", "")
+        kind = "guide" if request.form.get("kind") == "guide" else "chat"
+        docs = request.form.getlist("docs") if kind == "guide" else []
+        result = send_to_client(case_id, text, "메시지를 보냈습니다. 고객이 고객 창구에 로그인하면 보입니다.",
+                                kind, docs, bool(request.form.get("by_email")))
+        if result is None:
+            _keep_draft(case_id, text, docs, kind)
+        return redirect(url_for("case_detail", case_id=case_id) + "#talk")
+
+    @app.post("/cases/<int:case_id>/docrequest")
+    @login_required
+    def case_docrequest(case_id: int):
+        docs = request.form.getlist("docs")
+        text = msg_tool.request_text(docs, request.form.get("note", "")[:500])
+        send_to_client(case_id, text, "서류 요청을 보냈습니다. 고객 화면의 메시지에 바로 올리기 버튼이 붙습니다.",
+                       "request", docs, bool(request.form.get("by_email")))
+        return redirect(url_for("case_detail", case_id=case_id) + "#talk")
+
+    @app.post("/cases/<int:case_id>/summary")
+    @login_required
+    def case_summary(case_id: int):
+        try:
+            r = briefing.summarize(g.conn, admin, case_id, get_llm())
+        except case_tool.NotFound:
+            abort(404)
+        flash("AI가 대화 내용까지 반영해 사건 요약을 만들었습니다." if r["by"] == "AI"
+              else "AI를 쓸 수 없어 상담 정보로 기본 요약을 만들었습니다. 대화창은 직접 읽어 보세요.", "ok")
+        if request.form.get("next") == "approvals":
+            return redirect(url_for("approvals") + f"#a{case_id}")
+        return redirect(url_for("case_detail", case_id=case_id) + "#brief")
+
+    @app.post("/cases/<int:case_id>/guide")
+    @login_required
+    def case_guide(case_id: int):
+        try:
+            r = briefing.procedure_guide(g.conn, admin, case_id, get_llm())
+        except case_tool.NotFound:
+            abort(404)
+        _keep_draft(case_id, r["text"], r["docs"], "guide")
+        flash("AI가 절차·서류 안내문을 만들었습니다. 고친 뒤 보내세요." if r["by"] == "AI"
+              else "업무 카드로 기본 안내문을 만들었습니다. 고친 뒤 보내세요.", "ok")
         return redirect(url_for("case_detail", case_id=case_id) + "#talk")
 
     @app.post("/cases/<int:case_id>/email")
@@ -417,9 +466,9 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
               else "아직 없는 상담 정보로 기본 질문을 만들었습니다. 고친 뒤 보내세요.", "ok")
         return redirect(url_for("case_detail", case_id=case_id) + "#talk")
 
-    def _keep_draft(case_id: int, text: str):
+    def _keep_draft(case_id: int, text: str, docs: list[str] | None = None, kind: str = "chat"):
         drafts = session.get("msg_draft") or {}
-        drafts[str(case_id)] = text[:msg_tool.MAX_LEN]
+        drafts[str(case_id)] = {"text": text[:msg_tool.MAX_LEN], "docs": list(docs or [])[:30], "kind": kind}
         session["msg_draft"] = dict(list(drafts.items())[-5:])
 
     @app.post("/cases/<int:case_id>/<action>")
@@ -470,7 +519,12 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
                                        f.read(files.MAX_BYTES + 1))
                 return document.submit_document(g.conn, admin, case_id, form("doc_type"))
             if action == "doc_reject":
-                return document.reject_document(g.conn, admin, case_id, form("doc_type"), form("note"))
+                r = document.reject_document(g.conn, admin, case_id, form("doc_type"), form("note"))
+                if request.form.get("notify"):
+                    send_to_client(case_id, msg_tool.request_text(
+                        [form("doc_type")], f"제출하신 '{form('doc_type')}' 서류를 다시 올려 주세요. 사유: {form('note')}"),
+                        "대화창으로 보완 요청을 보냈습니다.", "request", [form("doc_type")])
+                return r
             if action == "file":
                 return case_tool.file_case(g.conn, admin, case_id, form("receipt_no"))
             if action == "result":

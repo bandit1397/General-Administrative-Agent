@@ -247,13 +247,17 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
         c.uploads.append(now_t)
         actor = Actor(Role.CLIENT, f"client:{c.client_id}", c.client_id)
         try:
-            files.store(g.conn, actor, case_id, request.form.get("doc_type", ""), f.filename,
-                        f.read(files.MAX_BYTES + 1))
+            doc_type = request.form.get("doc_type", "")
+            files.store(g.conn, actor, case_id, doc_type, f.filename, f.read(files.MAX_BYTES + 1))
         except files.FileRejected:
             return jsonify(error=s["err_file"]), 400
         except Exception as e:   # 다른 고객 사건, 서류수집 단계가 아님, 필요 서류가 아님 등
             app.logger.info("upload refused: %s", type(e).__name__)
             return jsonify(error=s["err_upload"]), 400
+        try:   # 대화창에 '서류 제출' 알림 (실패해도 업로드는 그대로 둡니다)
+            msg_tool.note_upload(g.conn, actor, case_id, doc_type, s["talk_uploaded"].format(doc=doc_label(doc_type, c.lang)))
+        except Exception as e:
+            app.logger.warning("upload note failed: %s", type(e).__name__)
         return jsonify(ok=True, cases=my_cases(c), notices=notices(c))
 
     @app.post("/api/messages")
@@ -299,8 +303,10 @@ def create_app(db_path: str | None = None, llm_factory: Callable[[], LLM] | None
                          "status": d["status"], "note": d["note"],
                          "file": (ups.get(d["doc_type"]) or {}).get("original_name")}
                         for d in document.check_documents(g.conn, actor, r["id"])["items"]]
-            talk = [{k: m[k] for k in ("mine", "text", "original", "at", "read")}
-                     for m in msg_tool.thread(g.conn, actor, r["id"])]
+            talk = [{**{k: m[k] for k in ("mine", "text", "original", "at", "read", "kind")},
+                     "docs": [{"doc_type": d["doc_type"], "label": doc_label(d["doc_type"], c.lang), "status": d["status"]}
+                              for d in m["docs"]] if m["kind"] in ("request", "guide") else []}
+                    for m in msg_tool.thread(g.conn, actor, r["id"])]
             out.append({"case_id": r["id"], "request_no": st["request_no"], "case_no": st["case_no"],
                         "talk": talk, "unread": unread.get(r["id"], 0), "can_talk": st["state"] not in msg_tool.CLOSED,
                         "can_upload": st["state"] == "서류수집", "docs": docs,

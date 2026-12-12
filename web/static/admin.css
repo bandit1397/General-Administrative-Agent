@@ -129,3 +129,12 @@ label.wide { display: grid; }
 .sr { position: absolute; left: -9999px; width: 1px; height: 1px; }
 .card.wide { grid-column: 1 / -1; }
 .doc-edit { width: 100%; font: 15px/1.7 "Malgun Gothic", sans-serif; }
+
+/* 개편 2단계: 사건 요약, 서류 요청 */
+.brief { white-space: pre-wrap; background: #f7f9fc; border: 1px solid #e1e6ee; border-radius: 6px; padding: 8px 10px; }
+.brief-box { border-top: 1px dashed #d6dbe3; margin-top: 8px; padding-top: 8px; }
+.req-docs { font-size: 13px; }
+.req-docs .tag { margin: 2px 2px 0 0; }
+.docreq { margin-top: 12px; border-top: 1px solid #e1e6ee; padding-top: 8px; }
+.docreq summary { cursor: pointer; font-weight: 600; }
+.doc-choices { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0; }

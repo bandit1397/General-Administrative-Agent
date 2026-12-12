@@ -4,9 +4,21 @@
 <h1>승인함</h1>
 <p class="muted">AI 직원이 상담·견적까지 마치고 올린 사건입니다. 수임 여부는 행정사가 결정합니다.</p>
 {% for a in items %}
-<section class="card">
+<section class="card" id="a{{ a.case_id }}">
   <h2><a href="{{ url_for('case_detail', case_id=a.case_id) }}">{{ a.request_no }}</a> · {{ a.client_name }} · {{ a.service_code }}</h2>
   <p>{{ a.summary }}</p>
+  <div class="brief-box">
+    <b>AI 사건 요약 (대화 반영)</b>
+    {% if a.brief %}
+      <span class="muted small">{{ a.brief.at }} · {{ 'AI' if a.brief.by == 'AI' else '기본 요약' }}</span>
+      {% if a.brief.newer_messages %}<span class="tag warn">이후 새 메시지 {{ a.brief.newer_messages }}건</span>{% endif %}
+      <p class="brief">{{ a.brief.text }}</p>
+    {% else %}<p class="muted small">아직 없습니다. 고객과 주고받은 대화까지 읽고 요약합니다.</p>{% endif %}
+    <form method="post" action="{{ url_for('case_summary', case_id=a.case_id) }}" class="inline">{{ token() }}
+      <input type="hidden" name="next" value="approvals">
+      <button>{{ '요약 다시 만들기' if a.brief else 'AI 요약 만들기' }}</button>
+      <a href="{{ url_for('case_detail', case_id=a.case_id) }}#talk">대화창 보기 →</a></form>
+  </div>
   {% set e = a.eligibility or {} %}
   <p>AI 요건 사전 검토: <span class="tag {% if e.overall == '충족' %}good{% else %}warn{% endif %}">{{ e.overall or '-' }}</span></p>
   {% if e.checks %}<table><tr><th>항목</th><th>결과</th></tr>

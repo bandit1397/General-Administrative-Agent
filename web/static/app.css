@@ -115,3 +115,7 @@ dialog input:not([type=checkbox]), dialog select, dialog textarea { width: 100%;
 .talk-form { display: flex; gap: 8px; align-items: flex-end; }
 .talk-form textarea { flex: 1; }
 .badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; }
+
+/* 대화창 안 서류 요청 */
+.bubble .req-docs { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.bubble .req-docs .doc { background: #fff; }

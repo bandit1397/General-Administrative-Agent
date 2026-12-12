@@ -4,13 +4,14 @@
   AI를 쓸 수 없으면 원문만 전달하고 '번역 없음'으로 남깁니다.
 - 번역·질문 제안에 보내는 글은 고유식별번호를 가린 뒤 보냅니다. AI는 고객에게 직접 보내지 않습니다.
 - 고객은 자기 사건 대화만, 행정사는 모든 사건 대화를 봅니다. 취소·수임거절 사건은 읽기만 됩니다.
+- 서류 요청·절차 안내 메시지에는 서류 목록(docs)을 붙입니다. 고객 화면에서 그 메시지 안에 바로 올리기 버튼이 생깁니다.
 """
 from __future__ import annotations
 
 import sqlite3
 from typing import Callable
 
-from db.database import from_json, now
+from db.database import from_json, now, to_json
 from security import audit_log
 from security.masking import mask_text
 from security.output_guard import check_output
@@ -18,6 +19,7 @@ from security.roles import Actor, Role, require
 from tools import case as case_tool, service_catalog
 
 MAX_LEN = 2000
+KINDS = {"chat", "request", "guide", "upload"}
 CLOSED = {"취소", "수임거절"}
 LANG_NAMES = {"ko": "Korean", "en": "English", "vi": "Vietnamese", "zh": "Simplified Chinese"}
 
@@ -65,10 +67,28 @@ def _case_and_lang(conn: sqlite3.Connection, actor: Actor, case_id: int) -> tupl
     return row, lang
 
 
+def _clean_docs(row: sqlite3.Row, docs) -> list[str]:
+    """이 업무의 필요 서류만, 순서대로, 중복 없이."""
+    if not docs:
+        return []
+    allowed = service_catalog.get_card(row["service_code"]).get("documents", [])
+    unknown = [d for d in docs if d not in allowed]
+    if unknown:
+        raise ValueError(f"이 업무의 필요 서류가 아닙니다: {', '.join(unknown)}")
+    return [d for d in allowed if d in set(docs)]
+
+
 def send(conn: sqlite3.Connection, actor: Actor, case_id: int, text: str,
-         translate: Translator | None = None) -> dict:
-    """메시지를 보냅니다. 고객(자기 사건) 또는 행정사."""
+         translate: Translator | None = None, kind: str = "chat", docs: list[str] | None = None) -> dict:
+    """메시지를 보냅니다. 고객(자기 사건) 또는 행정사. 서류 요청·안내(kind, docs)는 행정사만."""
     row, client_lang = _case_and_lang(conn, actor, case_id)
+    if kind not in ("chat", "request", "guide"):
+        raise ValueError("알 수 없는 메시지 종류입니다.")
+    if (kind != "chat" or docs) and actor.role is not Role.ADMIN:
+        raise ValueError("서류 요청은 행정사만 보낼 수 있습니다.")
+    docs = _clean_docs(row, docs)
+    if kind == "request" and not docs:
+        raise ValueError("요청할 서류를 하나 이상 고르세요.")
     text = (text or "").strip()
     if not text:
         raise ValueError("메시지 내용이 없습니다.")
@@ -95,11 +115,13 @@ def send(conn: sqlite3.Connection, actor: Actor, case_id: int, text: str,
                 body_ko = out
     with conn:
         cur = conn.execute(
-            "INSERT INTO case_messages (case_id, sender, author, lang, body, body_ko, body_client, translated, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (case_id, sender, actor.actor_id, lang, text, body_ko, body_client, translated, now()))
+            "INSERT INTO case_messages (case_id, sender, author, lang, body, body_ko, body_client, translated,"
+            " created_at, kind, docs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (case_id, sender, actor.actor_id, lang, text, body_ko, body_client, translated, now(), kind,
+             to_json(docs) if docs else None))
         audit_log.record(conn, actor, "message.send", f"case:{case_id}",
-                         {"message_id": cur.lastrowid, "lang": lang, "translated": bool(translated), "chars": len(text)})
+                         {"message_id": cur.lastrowid, "lang": lang, "translated": bool(translated), "chars": len(text),
+                          "kind": kind, "docs": docs or None})
     return {"message_id": cur.lastrowid, "translated": bool(translated), "needs_translation": lang != target}
 
 
@@ -113,6 +135,7 @@ def thread(conn: sqlite3.Connection, actor: Actor, case_id: int, mark_read: bool
         with conn:
             conn.execute("UPDATE case_messages SET read_at = ? WHERE case_id = ? AND sender != ? AND read_at IS NULL",
                          (now(), case_id, me))
+    status = {r[0]: r[1] for r in conn.execute("SELECT doc_type, status FROM documents WHERE case_id = ?", (case_id,))}
     out = []
     for m in rows:
         mine = m["sender"] == me
@@ -120,15 +143,35 @@ def thread(conn: sqlite3.Connection, actor: Actor, case_id: int, mark_read: bool
         out.append({
             "id": m["id"], "mine": mine, "sender": m["sender"], "author": m["author"], "lang": m["lang"],
             "text": shown or m["body"],
-            "original": m["body"] if shown and shown != m["body"] else None,          # 번역된 경우 원문
+            "original": m["body"] if shown and shown != m["body"] and m["kind"] != "upload" else None,  # 번역된 경우 원문
             "other_side": (m["body_client"] if me == "admin" else m["body_ko"]) if mine else None,
             "untranslated": shown is None,
             # 내가 보낸 글이 상대 언어로 번역되지 못하고 원문으로 전달됨
             "sent_untranslated": mine and m["lang"] != (client_lang if me == "admin" else "ko")
                                  and (m["body_client"] if me == "admin" else m["body_ko"]) is None,
             "read": m["read_at"] is not None, "at": m["created_at"][:16].replace("T", " "),
+            "kind": m["kind"],
+            "docs": [{"doc_type": d, "status": status.get(d, "미제출")} for d in (from_json(m["docs"]) or [])],
         })
     return out
+
+
+def note_upload(conn: sqlite3.Connection, actor: Actor, case_id: int, doc_type: str, client_text: str) -> None:
+    """고객이 서류를 올리면 대화창에 '서류 제출' 알림을 남깁니다. 행정사 화면에 새 메시지로 보입니다."""
+    require(actor, Role.CLIENT)
+    row, client_lang = _case_and_lang(conn, actor, case_id)
+    with conn:
+        conn.execute(
+            "INSERT INTO case_messages (case_id, sender, author, lang, body, body_ko, body_client, translated,"
+            " created_at, kind, docs) VALUES (?, 'client', ?, ?, ?, ?, ?, 1, ?, 'upload', ?)",
+            (case_id, actor.actor_id, client_lang, client_text, f"서류를 올렸습니다: {doc_type}", client_text, now(),
+             to_json([doc_type])))
+
+
+def request_text(docs: list[str], note: str = "") -> str:
+    """서류 요청 메시지 본문(한국어). 보낼 때 고객 언어로 번역됩니다."""
+    head = (note or "").strip() or "아래 서류를 고객 창구에서 올려 주세요."
+    return head + "\n" + "\n".join(f"- {d}" for d in docs)
 
 
 def unread_for_admin(conn: sqlite3.Connection) -> list[dict]:
