@@ -16,7 +16,7 @@ from security import audit_log
 from security.masking import mask_text
 from security.output_guard import check_output
 from security.roles import Actor, Role, require
-from tools import case as case_tool, document, service_catalog
+from tools import case as case_tool, document, prompts, service_catalog
 from tools.client import get_client
 from tools.fee import get_fee
 
@@ -168,9 +168,7 @@ def _ai_material(conn: sqlite3.Connection, f: dict, instruction: str) -> str:
     return mask_text("\n".join(lines))
 
 
-def make_draft(conn: sqlite3.Connection, actor: Actor, case_id: int, kind: str, llm=None,
-               instruction: str = "", today: str | None = None) -> int:
-    """초안을 만들어 저장하고 ID를 돌려줍니다."""
+def _check(conn: sqlite3.Connection, actor: Actor, case_id: int, kind: str, instruction: str) -> str:
     require(actor, Role.ADMIN)
     if kind not in KINDS:
         raise DraftError("알 수 없는 서류 종류입니다.")
@@ -182,6 +180,26 @@ def make_draft(conn: sqlite3.Connection, actor: Actor, case_id: int, kind: str, 
     instruction = (instruction or "").strip()[:1000]
     if kind == "custom" and not instruction:
         raise DraftError("어떤 서류를 어떻게 쓸지 작성 지시를 적어 주세요.")
+    return instruction
+
+
+def _system(kind: str) -> str:
+    return prompts.get(kind, STATEMENT_SYSTEM + "\n" + STATEMENT_GUIDE[kind])
+
+
+def statement_prompt(conn: sqlite3.Connection, actor: Actor, case_id: int, kind: str,
+                     instruction: str = "") -> tuple[str, str]:
+    """사유서·기타 서류의 AI 지시문과 자료(가린 것). 수동 모드에서 외부 AI에 붙여 넣습니다."""
+    if kind not in STATEMENT_GUIDE:
+        raise DraftError("AI가 쓰는 서류는 사유서와 기타 서류뿐입니다.")
+    instruction = _check(conn, actor, case_id, kind, instruction)
+    return _system(kind), _ai_material(conn, _facts(conn, actor, case_id), instruction)
+
+
+def make_draft(conn: sqlite3.Connection, actor: Actor, case_id: int, kind: str, llm=None,
+               instruction: str = "", today: str | None = None) -> int:
+    """초안을 만들어 저장하고 ID를 돌려줍니다."""
+    instruction = _check(conn, actor, case_id, kind, instruction)
     f = _facts(conn, actor, case_id)
     today = today or date.today().strftime("%Y년 %m월 %d일")
     warnings, ai_used = [], False
@@ -194,7 +212,7 @@ def make_draft(conn: sqlite3.Connection, actor: Actor, case_id: int, kind: str, 
         text = ""
         if llm is not None and getattr(llm, "translates", True):
             try:
-                reply = llm.reply(STATEMENT_SYSTEM + "\n" + STATEMENT_GUIDE[kind],
+                reply = llm.reply(_system(kind),
                                   [{"role": "user", "content": _ai_material(conn, f, instruction)}], [])
                 text = (reply.text or "").strip() if reply.stop_reason != "refusal" else ""
             except Exception as e:

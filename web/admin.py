@@ -23,8 +23,9 @@ from agent.core import Assistant
 from agent.llm import LLM
 from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
+from security.output_guard import check_output
 from security.roles import Actor, Role
-from tools import (approval, briefing, case as case_tool, contract, document, drafting, files, mailer, messages as msg_tool, payment,
+from tools import (approval, briefing, case as case_tool, manual_ai, prompts, contract, document, drafting, files, mailer, messages as msg_tool, payment,
                    portal,
                    reminders, schedule,
                    service_catalog)
@@ -249,7 +250,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         rows = [dict(r) for r in g.conn.execute(sql + " ORDER BY c.id DESC LIMIT 300", args)]
         return render_template("admin/cases.html", rows=rows, states=[s.value for s in State], state=state, q=q)
 
-    def case_view(case_id: int, new_code: str | None = None):
+    def case_view(case_id: int, new_code: str | None = None, manual: dict | None = None):
         status = case_tool.get_case_status(g.conn, admin, case_id)
         row = case_tool.load(g.conn, case_id)
         intake = from_json(row["intake"]) or {}
@@ -269,6 +270,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             talk=msg_tool.thread(g.conn, admin, case_id), talk_closed=row["state"] in msg_tool.CLOSED,
             talk_draft=draft.get("text"), talk_docs=draft.get("docs") or [], talk_kind=draft.get("kind", "chat"),
             talk_lang=client_lang, brief=briefing.latest_summary(g.conn, case_id),
+            manual=manual, manual_mode=manual_ai.enabled(get_llm()),
             doc_choices=card.get("documents", []),
             client_email=mailer.client_email(g.conn, case_id)[0],
             drafts=drafting.listing(g.conn, admin, case_id), draft_kinds=drafting.KINDS,
@@ -306,10 +308,10 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
 
     # ── 고객과 대화 ───────────────────────────────────────────────────
     def send_to_client(case_id: int, text: str, ok: str, kind: str = "chat", docs: list[str] | None = None,
-                       by_email: bool = False):
+                       by_email: bool = False, translator=None):
         """대화창으로 보내고, 고르면 이메일로도 보냅니다. 실패하면 None."""
-        llm = get_llm()
-        result = act(lambda: msg_tool.send(g.conn, admin, case_id, text, msg_tool.make_translator(llm), kind, docs), ok)
+        tr = translator or msg_tool.make_translator(get_llm())
+        result = act(lambda: msg_tool.send(g.conn, admin, case_id, text, tr, kind, docs), ok)
         if result is None:
             return None
         if result is not True and result["needs_translation"] and not result["translated"]:
@@ -336,6 +338,109 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         if result is None:
             _keep_draft(case_id, text, docs, kind)
         return redirect(url_for("case_detail", case_id=case_id) + "#talk")
+
+    # ── 외부 AI 수동 모드 (프롬프트 복사 → 답 붙여넣기) ─────────────────
+    def manual_prompt(task: str, row, f) -> tuple[str, str, list[str]]:
+        """(지시문, 자료, 서류 목록)"""
+        client_lang = g.conn.execute("SELECT language FROM clients WHERE id = ?", (row["client_id"],)).fetchone()[0] or "ko"
+        if task == "translate_out":
+            if not f.get("text", "").strip():
+                raise ValueError("번역할 메시지를 먼저 쓰세요.")
+            if client_lang == "ko":
+                raise ValueError("고객 언어가 한국어라 번역할 필요가 없습니다.")
+            return (*msg_tool.translate_prompt(f["text"], "ko", client_lang), f.getlist("docs"))
+        if task == "translate_in":
+            m = g.conn.execute("SELECT * FROM case_messages WHERE id = ? AND case_id = ?",
+                               (int(f.get("message_id") or 0), row["id"])).fetchone()
+            if m is None:
+                raise LookupError("메시지를 찾지 못했습니다.")
+            dst = "ko" if m["sender"] == "client" else client_lang
+            return (*msg_tool.translate_prompt(m["body"], m["lang"], dst), [])
+        if task == "questions":
+            return (*msg_tool.question_prompt(g.conn, row), [])
+        if task == "guide":
+            return briefing.guide_prompt(g.conn, admin, row["id"])
+        if task == "summary":
+            return (*briefing.summary_prompt(g.conn, admin, row["id"]), [])
+        return (*drafting.statement_prompt(g.conn, admin, row["id"], f.get("kind", ""), f.get("instruction", "")), [])
+
+    def manual_apply(task: str, case_id: int, f, out: str, docs: list[str]):
+        """붙여 넣은 답을 적용하고 이동할 주소를 돌려줍니다. 쓸 수 없으면 ValueError."""
+        here = url_for("case_detail", case_id=case_id)
+        if task in ("questions", "summary", "draft") and check_output(out):
+            raise ValueError("붙여 넣은 글에 보장·단정 표현이 있습니다: " + ", ".join(check_output(out))
+                             + ". 고친 뒤 다시 붙여 넣으세요.")
+        if task == "translate_out":
+            kind = "guide" if f.get("kind") == "guide" else "chat"
+            r = send_to_client(case_id, f.get("text", ""), "번역문과 함께 메시지를 보냈습니다.", kind,
+                               docs if kind == "guide" else [], bool(f.get("by_email")), translator=lambda *_: out)
+            if r is None:                 # 보내기 실패(오류는 이미 표시됨): 쓰던 글은 입력칸에 남깁니다.
+                _keep_draft(case_id, f.get("text", ""), docs, kind)
+            return here + "#talk"
+        if task == "translate_in":
+            msg_tool.set_translation(g.conn, admin, case_id, int(f.get("message_id") or 0), out)
+            flash("번역을 붙였습니다.", "ok")
+            return here + "#talk"
+        if task == "questions":
+            _keep_draft(case_id, out)
+            flash("붙여 넣은 질문 초안을 입력칸에 넣었습니다. 고친 뒤 보내세요.", "ok")
+            return here + "#talk"
+        if task == "guide":
+            problems = briefing.guide_problems(out, docs)
+            if problems:
+                raise ValueError("안내문을 쓸 수 없습니다: " + " / ".join(problems))
+            _keep_draft(case_id, out, docs, "guide")
+            flash("붙여 넣은 안내문을 입력칸에 넣었습니다. 고친 뒤 보내세요.", "ok")
+            return here + "#talk"
+        if task == "summary":
+            briefing.summarize(g.conn, admin, case_id, manual_ai.PastedLLM(out))
+            flash("붙여 넣은 요약을 저장했습니다.", "ok")
+            return here + "#brief"
+        did = drafting.make_draft(g.conn, admin, case_id, f.get("kind", ""), manual_ai.PastedLLM(out),
+                                  f.get("instruction", ""))
+        flash("붙여 넣은 본문으로 초안을 만들었습니다. 확인·수정한 뒤 확정하세요.", "ok")
+        return url_for("draft_view", case_id=case_id, draft_id=did)
+
+    @app.post("/cases/<int:case_id>/manual/<task>")
+    @login_required
+    def case_manual(case_id: int, task: str):
+        if task not in manual_ai.TASKS:
+            abort(404)
+        try:
+            row = case_tool.load(g.conn, case_id)
+        except case_tool.NotFound:
+            abort(404)
+        f = request.form
+        back = url_for("case_detail", case_id=case_id) + ("#drafts" if task == "draft" else "#talk")
+        try:
+            system, user, docs = manual_prompt(task, row, f)
+        except expected + (ValueError, LookupError) as e:
+            if task == "translate_out":
+                _keep_draft(case_id, f.get("text", ""), f.getlist("docs"), f.get("kind", "chat"))
+            flash(str(e), "error")
+            return redirect(back)
+        pasted = ""
+        if f.get("step") == "apply":
+            pasted = f.get("result", "")
+            try:
+                out = manual_ai.clean(pasted)
+                target = manual_apply(task, case_id, f, out, docs)
+                audit_log.record(g.conn, admin, "manual.apply", f"case:{case_id}", {"task": task, "chars": len(out)})
+                g.conn.commit()
+                return redirect(target)
+            except expected + (ValueError, LookupError) as e:
+                flash(str(e), "error")
+        else:
+            audit_log.record(g.conn, admin, "manual.prompt", f"case:{case_id}", {"task": task})
+            g.conn.commit()
+        title = manual_ai.TASKS[task]
+        if task == "draft":
+            title = drafting.KINDS.get(f.get("kind", ""), title) + " 본문 초안"
+        hidden = {k: f.get(k, "") for k in ("text", "kind", "instruction", "message_id", "by_email") if f.get(k)}
+        return case_view(case_id, manual={
+            "task": task, "title": title, "steps": manual_ai.STEPS, "docs": docs,
+            "prompt": prompts.combine(system, user, "번역할 글" if task.startswith("translate") else "자료"),
+            "hidden": hidden, "pasted": pasted[:manual_ai.MAX_PASTE]})
 
     @app.post("/cases/<int:case_id>/docrequest")
     @login_required

@@ -16,7 +16,7 @@ from security import audit_log
 from security.masking import mask_text
 from security.output_guard import check_output
 from security.roles import Actor, Role, require
-from tools import case as case_tool, service_catalog
+from tools import case as case_tool, prompts, service_catalog
 
 MAX_LEN = 2000
 KINDS = {"chat", "request", "guide", "upload"}
@@ -46,14 +46,20 @@ NOTIFY = {
 }
 
 
+def translate_prompt(text: str, src: str, dst: str) -> tuple[str, str]:
+    system = prompts.get("translate", TRANSLATE_SYSTEM)
+    system = system.replace("{src}", LANG_NAMES.get(src, src)).replace("{dst}", LANG_NAMES.get(dst, dst))
+    return system, mask_text(text)
+
+
 def make_translator(llm) -> Translator | None:
     """LLM 으로 번역기를 만듭니다. 번역할 수 없는 LLM(데모용 가짜 등)이면 None."""
     if llm is None or not getattr(llm, "translates", True):
         return None
 
     def translate(text: str, src: str, dst: str) -> str | None:
-        system = TRANSLATE_SYSTEM.format(src=LANG_NAMES.get(src, src), dst=LANG_NAMES.get(dst, dst))
-        reply = llm.reply(system, [{"role": "user", "content": mask_text(text)}], [])
+        system, user = translate_prompt(text, src, dst)
+        reply = llm.reply(system, [{"role": "user", "content": user}], [])
         out = (reply.text or "").strip()
         return out if out and reply.stop_reason != "refusal" else None
     return translate
@@ -213,6 +219,21 @@ def suggest_questions(conn: sqlite3.Connection, actor: Actor, case_id: int, llm=
     fallback = default_questions(row)
     if llm is None or not getattr(llm, "translates", True):
         return {"text": fallback, "by": "기본"}
+    system, user = question_prompt(conn, row)
+    try:
+        reply = llm.reply(system, [{"role": "user", "content": user}], [])
+        text = (reply.text or "").strip()
+    except Exception:
+        text = ""
+    if not text or check_output(text):
+        return {"text": fallback, "by": "기본"}
+    audit_log.record(conn, Actor(Role.AI, "agent"), "message.suggest", f"case:{case_id}", {"chars": len(text)})
+    conn.commit()
+    return {"text": text, "by": "AI"}
+
+
+def question_prompt(conn: sqlite3.Connection, row: sqlite3.Row) -> tuple[str, str]:
+    case_id = row["id"]
     card = service_catalog.get_card(row["service_code"])
     convo = conn.execute("SELECT speaker, message FROM consultations WHERE case_id = ? ORDER BY id DESC LIMIT 30",
                          (case_id,)).fetchall()
@@ -223,16 +244,26 @@ def suggest_questions(conn: sqlite3.Connection, actor: Actor, case_id: int, llm=
              "필요 서류: " + ", ".join(card.get("documents", [])),
              "상담 기록:"] + [f"- {s}: {m}" for s, m in reversed(convo)] + \
             ["대화창:"] + [f"- {'행정사' if s == 'admin' else '고객'}: {m}" for s, m in reversed(msgs)]
-    try:
-        reply = llm.reply(SUGGEST_SYSTEM, [{"role": "user", "content": mask_text("\n".join(lines))}], [])
-        text = (reply.text or "").strip()
-    except Exception:
-        text = ""
-    if not text or check_output(text):
-        return {"text": fallback, "by": "기본"}
-    audit_log.record(conn, Actor(Role.AI, "agent"), "message.suggest", f"case:{case_id}", {"chars": len(text)})
-    conn.commit()
-    return {"text": text, "by": "AI"}
+    return prompts.get("questions", SUGGEST_SYSTEM), mask_text("\n".join(lines))
+
+
+def set_translation(conn: sqlite3.Connection, actor: Actor, case_id: int, message_id: int, text: str) -> None:
+    """번역 없이 전달된 메시지에 번역을 채웁니다(수동 모드: 외부 AI 결과를 붙여 넣음). 행정사만."""
+    require(actor, Role.ADMIN)
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("번역문이 비어 있습니다.")
+    if len(text) > MAX_LEN * 2:
+        raise ValueError("번역문이 너무 깁니다.")
+    m = conn.execute("SELECT * FROM case_messages WHERE id = ? AND case_id = ?", (message_id, case_id)).fetchone()
+    if m is None:
+        raise LookupError("메시지를 찾지 못했습니다.")
+    col = "body_ko" if m["sender"] == "client" else "body_client"
+    if m[col] is not None:
+        raise ValueError("이미 번역된 메시지입니다.")
+    with conn:
+        conn.execute(f"UPDATE case_messages SET {col} = ?, translated = 1 WHERE id = ?", (text, message_id))
+        audit_log.record(conn, actor, "message.translate_manual", f"case:{case_id}", {"message_id": message_id})
 
 
 def notify_text(lang: str, office: str) -> str:

@@ -138,3 +138,10 @@ label.wide { display: grid; }
 .docreq { margin-top: 12px; border-top: 1px solid #e1e6ee; padding-top: 8px; }
 .docreq summary { cursor: pointer; font-weight: 600; }
 .doc-choices { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0; }
+
+/* 외부 AI 수동 모드 */
+.manual label { display: block; }
+.manual textarea { width: 100%; box-sizing: border-box; display: block; }
+.manual .prompt { font: 13px/1.5 Consolas, "Malgun Gothic", monospace; background: #f7f9fc; }
+.manual-row { align-items: center; margin-top: 6px; }
+button.small { font-size: 12px; padding: 2px 8px; }

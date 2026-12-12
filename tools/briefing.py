@@ -16,7 +16,7 @@ from security import audit_log
 from security.masking import mask_text
 from security.output_guard import check_output
 from security.roles import Actor, Role, require
-from tools import case as case_tool, service_catalog
+from tools import case as case_tool, prompts, service_catalog
 from tools.visa_check import check_eligibility
 
 MAX_SUMMARY = 3000
@@ -51,7 +51,7 @@ def _ai_ok(llm) -> bool:
 
 def _ask(llm, system: str, material: str) -> str:
     try:
-        reply = llm.reply(system, [{"role": "user", "content": mask_text(material)}], [])
+        reply = llm.reply(system, [{"role": "user", "content": material}], [])
     except Exception:
         return ""
     if reply.stop_reason == "refusal":
@@ -103,7 +103,7 @@ def summarize(conn: sqlite3.Connection, actor: Actor, case_id: int, llm=None) ->
     require(actor, Role.ADMIN)
     row = case_tool.load(conn, case_id)
     material, elig, inputs = _material(conn, row)
-    text = _ask(llm, SUMMARY_SYSTEM, material)[:MAX_SUMMARY] if _ai_ok(llm) else ""
+    text = _ask(llm, prompts.get("summary", SUMMARY_SYSTEM), mask_text(material))[:MAX_SUMMARY] if _ai_ok(llm) else ""
     ai_used = bool(text) and not check_output(text)
     if not ai_used:
         n = conn.execute("SELECT COUNT(*) FROM case_messages WHERE case_id = ? AND sender = 'client'",
@@ -114,6 +114,12 @@ def summarize(conn: sqlite3.Connection, actor: Actor, case_id: int, llm=None) ->
                            " VALUES (?, ?, ?, ?, ?)", (case_id, text, int(ai_used), actor.actor_id, now()))
         audit_log.record(conn, actor, "brief.summary", f"case:{case_id}", {"brief_id": cur.lastrowid, "ai": ai_used})
     return {"id": cur.lastrowid, "text": text, "by": "AI" if ai_used else "기본"}
+
+
+def summary_prompt(conn: sqlite3.Connection, actor: Actor, case_id: int) -> tuple[str, str]:
+    require(actor, Role.ADMIN)
+    material, _, _ = _material(conn, case_tool.load(conn, case_id))
+    return prompts.get("summary", SUMMARY_SYSTEM), mask_text(material)
 
 
 def latest_summary(conn: sqlite3.Connection, case_id: int) -> dict | None:
@@ -155,15 +161,37 @@ def _done_steps(state: str) -> int:
 def procedure_guide(conn: sqlite3.Connection, actor: Actor, case_id: int, llm=None) -> dict:
     """고객에게 보낼 절차·서류 안내문 초안. {'text', 'docs', 'by'}"""
     require(actor, Role.ADMIN)
-    row = case_tool.load(conn, case_id)
-    card = service_catalog.get_card(row["service_code"])
-    docs = list(card.get("documents", []))
-    base = base_guide(card, _done_steps(row["state"]))
-    text, by = base, "기본"
+    system, user, docs = guide_prompt(conn, actor, case_id)
+    text, by = user.split("\n", 1)[1], "기본"
     if _ai_ok(llm):
-        out = _ask(llm, GUIDE_SYSTEM, "기본 안내문:\n" + base)
-        if out and len(out) <= 2000 and not check_output(out) and all(d in out for d in docs):
+        out = _ask(llm, system, user)
+        if not guide_problems(out, docs):
             text, by = out, "AI"
     audit_log.record(conn, actor, "brief.guide", f"case:{case_id}", {"ai": by == "AI"})
     conn.commit()
     return {"text": text, "docs": docs, "by": by}
+
+
+def guide_prompt(conn: sqlite3.Connection, actor: Actor, case_id: int) -> tuple[str, str, list[str]]:
+    require(actor, Role.ADMIN)
+    row = case_tool.load(conn, case_id)
+    card = service_catalog.get_card(row["service_code"])
+    base = base_guide(card, _done_steps(row["state"]))
+    return prompts.get("guide", GUIDE_SYSTEM), "기본 안내문:\n" + base, list(card.get("documents", []))
+
+
+def guide_problems(text: str, docs: list[str]) -> list[str]:
+    """AI 안내문을 쓸 수 없는 이유. 비어 있으면 써도 됩니다."""
+    text = (text or "").strip()
+    if not text:
+        return ["내용이 없습니다."]
+    out = []
+    if len(text) > 2000:
+        out.append("2000자를 넘습니다.")
+    found = check_output(text)
+    if found:
+        out.append("보장·단정 표현: " + ", ".join(found))
+    missing = [d for d in docs if d not in text]
+    if missing:
+        out.append("빠진 서류 이름: " + ", ".join(missing))
+    return out
