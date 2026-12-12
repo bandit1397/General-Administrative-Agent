@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>{{ d.title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='print.css') }}">
+</head>
+<body>
+<div class="toolbar"><button type="button" class="print">인쇄 · PDF로 저장</button>
+  <span>{% if d.status != 'final' %}확정 전 초안입니다 — 인쇄물에 '초안' 표시가 들어갑니다.{% else %}확정본 (v{{ d.version }}){% endif %}</span></div>
+<main class="page {% if d.status != 'final' %}draft{% endif %}">
+<pre>{{ d.body }}</pre>
+</main>
+<script src="{{ url_for('static', filename='admin.js') }}"></script>
+</body>
+</html>

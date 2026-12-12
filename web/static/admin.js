@@ -14,3 +14,6 @@ document.querySelectorAll("button.copy").forEach((b) => {
     setTimeout(() => { b.textContent = old; }, 2000);
   });
 });
+
+// 서류 인쇄 버튼
+document.querySelectorAll("button.print").forEach((b) => b.addEventListener("click", () => window.print()));

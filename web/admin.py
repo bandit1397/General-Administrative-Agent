@@ -24,7 +24,7 @@ from agent.llm import LLM
 from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
 from security.roles import Actor, Role
-from tools import (approval, case as case_tool, contract, document, files, mailer, messages as msg_tool, payment,
+from tools import (approval, case as case_tool, contract, document, drafting, files, mailer, messages as msg_tool, payment,
                    portal,
                    reminders, schedule,
                    service_catalog)
@@ -63,7 +63,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
 
     from workflow.state_machine import TransitionError
     from security.roles import PermissionDenied
-    expected = EXPECTED + (TransitionError, PermissionDenied, service_catalog.CardError)
+    expected = EXPECTED + (TransitionError, PermissionDenied, service_catalog.CardError, drafting.DraftError)
 
     app.jinja_env.filters["won"] = format_won
 
@@ -264,7 +264,9 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             s=status, st=st, card=card, intake=intake, new_code=new_code,
             talk=msg_tool.thread(g.conn, admin, case_id), talk_closed=row["state"] in msg_tool.CLOSED,
             talk_draft=draft, talk_lang=client_lang,
-            client_email=mailer.client_email(g.conn, case_id)[0], notify_text=msg_tool.notify_text(client_lang, office),
+            client_email=mailer.client_email(g.conn, case_id)[0],
+            drafts=drafting.listing(g.conn, admin, case_id), draft_kinds=drafting.KINDS,
+            can_draft=row["state"] in drafting.WORKING, has_form=row["service_code"] in drafting.APPLICATION, notify_text=msg_tool.notify_text(client_lang, office),
             missing=[i["label"] for i in msg_tool.missing_inputs(row)],
             client=get_client(g.conn, admin, row["client_id"]),
             phone=g.conn.execute("SELECT phone FROM clients WHERE id = ?", (row["client_id"],)).fetchone()[0],
@@ -350,6 +352,58 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             msg += f" 확인되지 않은 메일 {r['rejected']}건은 넣지 않았습니다(보낸 사람이 등록 이메일과 다름 등)."
         flash(msg, "ok")
         return redirect(url_for("dashboard") + ("#unread" if r["imported"] else ""))
+
+    # ── 서류 작성 ─────────────────────────────────────────────────────
+    @app.post("/cases/<int:case_id>/drafts")
+    @login_required
+    def draft_new(case_id: int):
+        kind = request.form.get("kind", "")
+        try:
+            did = drafting.make_draft(g.conn, admin, case_id, kind, get_llm() if kind in ("statement", "custom") else None,
+                                      request.form.get("instruction", ""))
+        except case_tool.NotFound:
+            abort(404)
+        except drafting.DraftError as e:
+            flash(str(e), "error")
+            return redirect(url_for("case_detail", case_id=case_id) + "#drafts")
+        flash(f"{drafting.KINDS[kind]} 초안을 만들었습니다. 확인·수정한 뒤 확정하세요.", "ok")
+        return redirect(url_for("draft_view", case_id=case_id, draft_id=did))
+
+    @app.route("/cases/<int:case_id>/drafts/<int:draft_id>", methods=["GET", "POST"])
+    @login_required
+    def draft_view(case_id: int, draft_id: int):
+        try:
+            d = drafting.get(g.conn, admin, case_id, draft_id)
+        except LookupError:
+            abort(404)
+        if request.method == "POST":
+            action = request.form.get("action")
+            if action == "save":
+                act(lambda: drafting.save(g.conn, admin, case_id, draft_id, request.form.get("body", "")), "저장했습니다.")
+            elif action == "finalize":
+                ok = act(lambda: drafting.save(g.conn, admin, case_id, draft_id, request.form.get("body", "")),
+                         "저장했습니다.")
+                if ok:
+                    act(lambda: drafting.finalize(g.conn, admin, case_id, draft_id),
+                        "확정했습니다. '인쇄 · PDF 저장'으로 출력하세요.")
+            elif action == "reopen":
+                act(lambda: drafting.reopen(g.conn, admin, case_id, draft_id), "다시 초안으로 돌렸습니다.")
+            else:
+                abort(400)
+            return redirect(url_for("draft_view", case_id=case_id, draft_id=draft_id))
+        return render_template("admin/draft.html", d=d, s=case_tool.get_case_status(g.conn, admin, case_id),
+                               kinds=drafting.KINDS)
+
+    @app.get("/cases/<int:case_id>/drafts/<int:draft_id>/print")
+    @login_required
+    def draft_print(case_id: int, draft_id: int):
+        try:
+            d = drafting.get(g.conn, admin, case_id, draft_id)
+        except LookupError:
+            abort(404)
+        audit_log.record(g.conn, admin, "doc.print", f"case:{case_id}", {"draft_id": draft_id, "status": d["status"]})
+        g.conn.commit()
+        return render_template("admin/print_doc.html", d=d)
 
     @app.post("/cases/<int:case_id>/suggest")
     @login_required

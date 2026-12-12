@@ -128,3 +128,4 @@ label.wide { display: grid; }
 .bubble .orig.warn { color: #a15c00; }
 .sr { position: absolute; left: -9999px; width: 1px; height: 1px; }
 .card.wide { grid-column: 1 / -1; }
+.doc-edit { width: 100%; font: 15px/1.7 "Malgun Gothic", sans-serif; }

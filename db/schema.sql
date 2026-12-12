@@ -194,3 +194,12 @@ CREATE TABLE IF NOT EXISTS mail_log (
     id INTEGER PRIMARY KEY, case_id INTEGER REFERENCES cases(id), message_id INTEGER REFERENCES case_messages(id),
     direction TEXT NOT NULL CHECK (direction IN ('out','in')), address TEXT, subject TEXT,
     status TEXT NOT NULL CHECK (status IN ('sent','failed','imported','rejected')), note TEXT, created_at TEXT NOT NULL);
+
+-- AI·서식 서류 초안 (위임장, 통합신청서 기재 사항, 사유서, 기타). 행정사가 고쳐 확정한 뒤 인쇄합니다.
+CREATE TABLE IF NOT EXISTS drafted_docs (
+    id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES cases(id), kind TEXT NOT NULL, title TEXT NOT NULL,
+    body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','final')),
+    version INTEGER NOT NULL DEFAULT 1, ai_used INTEGER NOT NULL DEFAULT 0, warnings TEXT,
+    created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    finalized_by TEXT, finalized_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_drafted_docs_case ON drafted_docs(case_id, id);
