@@ -6,6 +6,7 @@
 
 필요한 환경변수: GAA_SECRET_KEY, GAA_ADMIN_PASSWORD_HASH.
 선택: GAA_ADMIN_ID(감사 기록에 남을 행정사 이름), GAA_OFFICE_NAME, GAA_DB, GAA_FLASK_SECRET.
+사무소 정보는 office.env 파일에 적어 둘 수 있습니다(office.env.example 참고).
 관리자 화면은 이 PC에서만 열도록 기본 주소가 127.0.0.1 입니다. 인터넷에 공개하지 마세요.
 """
 from __future__ import annotations
@@ -17,6 +18,8 @@ import os
 import sys
 
 from werkzeug.security import generate_password_hash
+
+from tools import office_config
 
 
 def seed_demo(db_path: str) -> None:
@@ -59,6 +62,7 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=5001)
     args = ap.parse_args()
+    office_config.load()              # 사무소 설정 파일(office.env)
 
     if args.set_password:
         pw = getpass.getpass("새 관리자 비밀번호 (12자 이상): ")

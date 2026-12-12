@@ -13,6 +13,7 @@ import argparse
 import os
 import sys
 
+from tools import office_config
 from web.app import create_app
 
 
@@ -49,6 +50,7 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=5000)
     args = ap.parse_args()
+    office_config.load()              # 사무소 설정 파일(office.env)
     db = prepare_demo() if args.demo else None
     if not os.environ.get("GAA_SECRET_KEY"):
         sys.exit("환경변수 GAA_SECRET_KEY 가 필요합니다. README 의 '실행'을 참고하세요.")
