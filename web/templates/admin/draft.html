@@ -20,6 +20,7 @@
         <button name="action" value="reopen">다시 초안으로 (수정하려면)</button>
       {% endif %}
       <a class="btn" href="{{ url_for('draft_print', case_id=d.case_id, draft_id=d.id) }}" target="_blank" rel="noopener">인쇄 · PDF 저장</a>
+      <a class="btn" href="{{ url_for('draft_docx', case_id=d.case_id, draft_id=d.id) }}">Word(.docx) 내려받기</a>
     </div>
   </form>
 </section>

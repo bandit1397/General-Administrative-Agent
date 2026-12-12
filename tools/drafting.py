@@ -97,7 +97,8 @@ def poa(f: dict, agent: str, today: str) -> str:
         f"  연락처: {_blank(o['phone'])}", "",
         "■ 위임 사항",
         "  위임인은 위 수임인에게 다음 사무와 이에 따르는 행위를 위임합니다.",
-        f"  1. {f['card']['name_ko']}" + (f" ({APPLICATION[f['row']['service_code']]})" if f['row']['service_code'] in APPLICATION else "")
+        f"  1. {f['card']['name_ko']}" + (f" ({APPLICATION[f['row']['service_code']]})"
+                                          if APPLICATION.get(f['row']['service_code'], f['card']['name_ko']) != f['card']['name_ko'] else "")
         + " 관련 서류의 작성 및 제출 대행",
         "  2. 보완 서류의 제출 및 처리 결과의 수령", "",
     ]

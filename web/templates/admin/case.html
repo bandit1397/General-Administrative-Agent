@@ -310,7 +310,8 @@
           {% if d.ai_used %}<span class="tag">AI 초안</span>{% endif %}</td>
         <td><span class="tag {% if d.status == 'final' %}good{% else %}warn{% endif %}">{{ '확정' if d.status == 'final' else '초안' }}</span></td>
         <td class="muted small">v{{ d.version }} · {{ d.updated_at[:16] }}</td>
-        <td><a href="{{ url_for('draft_print', case_id=s.case_id, draft_id=d.id) }}" target="_blank" rel="noopener">인쇄</a></td></tr>
+        <td><a href="{{ url_for('draft_print', case_id=s.case_id, draft_id=d.id) }}" target="_blank" rel="noopener">인쇄</a>
+            · <a href="{{ url_for('draft_docx', case_id=s.case_id, draft_id=d.id) }}">Word</a></td></tr>
     {% endfor %}
   </table>
   {% endif %}

@@ -40,6 +40,7 @@ def test_poa_filled_without_id_numbers(conn, monkeypatch):
     d = drafting.get(conn, ADMIN, cid, drafting.make_draft(conn, ADMIN, cid, "poa", today="2026년 12월 12일"))
     assert d["body"].startswith("위 임 장") and "Tran Thi Lan" in d["body"] and "테스트 사무소" in d["body"]
     assert "체류기간 연장허가" in d["body"] and "Tôi ủy quyền" in d["body"] and "M12345678" not in d["body"]
+    assert "(체류기간 연장허가)" not in d["body"]                     # 업무명과 신청 구분이 같으면 한 번만
     assert d["open_marks"] == 0 and not d["ai_used"]
 
 

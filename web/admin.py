@@ -8,6 +8,7 @@ AI를 거치지 않고 Python 도구를 행정사(ADMIN) 권한으로 직접 호
 from __future__ import annotations
 
 import hmac
+import io
 import os
 import secrets
 import time
@@ -16,7 +17,7 @@ from datetime import date
 from functools import wraps
 from typing import Callable
 
-from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from werkzeug.security import check_password_hash
 
 from agent import manual_staff
@@ -27,7 +28,7 @@ from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
 from security.output_guard import check_output
 from security.roles import Actor, Role
-from tools import (approval, briefing, case as case_tool, manual_ai, prompts, contract, document, drafting, files, mailer, messages as msg_tool, payment,
+from tools import (approval, briefing, case as case_tool, docx_export, manual_ai, prompts, contract, document, drafting, files, mailer, messages as msg_tool, payment,
                    portal,
                    reminders, schedule,
                    service_catalog)
@@ -560,6 +561,23 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         audit_log.record(g.conn, admin, "doc.print", f"case:{case_id}", {"draft_id": draft_id, "status": d["status"]})
         g.conn.commit()
         return render_template("admin/print_doc.html", d=d)
+
+    @app.get("/cases/<int:case_id>/drafts/<int:draft_id>/docx")
+    @login_required
+    def draft_docx(case_id: int, draft_id: int):
+        try:
+            d = drafting.get(g.conn, admin, case_id, draft_id)
+            row = case_tool.load(g.conn, case_id)
+        except (LookupError, case_tool.NotFound):
+            abort(404)
+        draft = d["status"] != "final"
+        data = docx_export.build_docx(d["title"], d["body"], draft, office)
+        audit_log.record(g.conn, admin, "doc.export", f"case:{case_id}",
+                         {"draft_id": draft_id, "status": d["status"], "format": "docx"})
+        g.conn.commit()
+        name = docx_export.file_name(row["case_no"] or row["request_no"], d["title"], draft)
+        return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
+                         mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
     @app.post("/cases/<int:case_id>/suggest")
     @login_required
