@@ -309,6 +309,19 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
         except case_tool.NotFound:
             abort(404)
 
+    @app.get("/cases/<int:case_id>/thread")
+    @login_required
+    def case_thread(case_id: int):
+        """대화창 자동 불러오기: 말풍선 부분만 돌려줍니다(보는 동안 온 고객 메시지는 읽음 처리)."""
+        try:
+            talk = msg_tool.thread(g.conn, admin, case_id)
+        except case_tool.NotFound:
+            abort(404)
+        resp = app.make_response(render_template("admin/_thread.html", talk=talk, s={"case_id": case_id},
+                                                 manual_mode=manual_ai.enabled(get_llm())))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     # ── 고객과 대화 ───────────────────────────────────────────────────
     def send_to_client(case_id: int, text: str, ok: str, kind: str = "chat", docs: list[str] | None = None,
                        by_email: bool = False, translator=None):

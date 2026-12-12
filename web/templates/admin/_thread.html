@@ -1,0 +1,20 @@
+{# 사건 대화 말풍선. case.html 과 자동 불러오기(/cases/<id>/thread)가 함께 씁니다. #}
+    {% for m in talk %}
+      <div class="bubble {{ 'me' if m.mine else 'them' }}">
+        <div class="who">{{ '행정사 ' ~ m.author if m.sender == 'admin' else '고객' }} · {{ m.at }}
+          {% if m.mine %}· {{ '읽음' if m.read else '안 읽음' }}{% endif %}</div>
+        <p>{{ m.text }}</p>
+        {% if m.original %}<p class="orig">원문({{ m.lang }}): {{ m.original }}</p>{% endif %}
+        {% if m.untranslated %}<p class="orig warn">번역 없음 — 원문 그대로입니다.</p>{% endif %}
+        {% if m.sent_untranslated %}<p class="orig warn">번역 없음 — 고객에게 한국어 원문이 보였습니다.</p>{% endif %}
+        {% if manual_mode and (m.untranslated or m.sent_untranslated) and m.kind != 'upload' %}
+          <form method="post" action="{{ url_for('case_manual', case_id=s.case_id, task='translate_in') }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="message_id" value="{{ m.id }}"><button class="small">외부 AI로 번역 붙이기</button></form>
+        {% endif %}
+        {% if m.mine and m.other_side and m.other_side != m.text %}<p class="orig">고객에게 보인 번역: {{ m.other_side }}</p>{% endif %}
+        {% if m.docs and m.kind != 'upload' %}<p class="req-docs">{{ '서류 요청' if m.kind == 'request' else '안내한 서류' }}:
+          {% for d in m.docs %}<span class="tag {% if d.status == 'rejected' %}warn{% elif d.status in ('submitted','accepted') %}good{% endif %}">{{ d.doc_type }} · {{ {'submitted':'제출','accepted':'확인','rejected':'반려','미제출':'미제출'}.get(d.status, d.status) }}</span> {% endfor %}</p>{% endif %}
+      </div>
+    {% else %}
+      <p class="muted">아직 주고받은 메시지가 없습니다.</p>
+    {% endfor %}

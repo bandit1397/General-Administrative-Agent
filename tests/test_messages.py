@@ -162,3 +162,22 @@ def test_web_round_trip(tmp_path):
 
     home = admin.get("/").get_data(as_text=True)
     assert "새 고객 메시지" in home and "[ko] 3학년입니다" in home
+
+
+def test_admin_thread_auto_refresh(tmp_path):
+    """대화창 자동 불러오기: 말풍선만 돌려주고, 새 고객 메시지가 보이며 읽음 처리, 로그인 없으면 막힘."""
+    db = str(tmp_path / "t.db")
+    conn = connect(db)
+    r, client_actor = inquiry(conn)
+    admin, _ = login_admin(db)
+    page = admin.get(f"/cases/{r['case_id']}").get_data(as_text=True)
+    assert f'data-poll="/cases/{r["case_id"]}/thread"' in page
+    messages.send(conn, client_actor, r["case_id"], "Tôi đã nộp rồi")
+    res = admin.get(f"/cases/{r['case_id']}/thread")
+    html = res.get_data(as_text=True)
+    assert res.status_code == 200 and res.headers["Cache-Control"] == "no-store"
+    assert "Tôi đã nộp rồi" in html and "<html" not in html and "사건 목록" not in html
+    assert conn.execute("SELECT COUNT(*) FROM case_messages WHERE sender='client' AND read_at IS NULL").fetchone()[0] == 0
+    assert admin.get("/cases/9999/thread").status_code == 404
+    anon = create_admin_app(db_path=db, password_hash=generate_password_hash("pw")).test_client()
+    assert anon.get(f"/cases/{r['case_id']}/thread").status_code in (302, 401)

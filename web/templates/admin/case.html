@@ -61,27 +61,10 @@
   <h2>고객과 대화 <span class="tag">고객 언어 {{ talk_lang }}</span></h2>
   <p class="muted small">한국어로 쓰면 AI가 고객 언어로 번역해 함께 보냅니다. 고객 답장은 한국어 번역과 원문을 같이 보여 줍니다.
     {% if missing %}아직 없는 상담 정보: <b>{{ missing|join(', ') }}</b>{% endif %}</p>
-  <div class="thread">
-    {% for m in talk %}
-      <div class="bubble {{ 'me' if m.mine else 'them' }}">
-        <div class="who">{{ '행정사 ' ~ m.author if m.sender == 'admin' else '고객' }} · {{ m.at }}
-          {% if m.mine %}· {{ '읽음' if m.read else '안 읽음' }}{% endif %}</div>
-        <p>{{ m.text }}</p>
-        {% if m.original %}<p class="orig">원문({{ m.lang }}): {{ m.original }}</p>{% endif %}
-        {% if m.untranslated %}<p class="orig warn">번역 없음 — 원문 그대로입니다.</p>{% endif %}
-        {% if m.sent_untranslated %}<p class="orig warn">번역 없음 — 고객에게 한국어 원문이 보였습니다.</p>{% endif %}
-        {% if manual_mode and (m.untranslated or m.sent_untranslated) and m.kind != 'upload' %}
-          <form method="post" action="{{ url_for('case_manual', case_id=s.case_id, task='translate_in') }}" class="inline">{{ token() }}
-            <input type="hidden" name="message_id" value="{{ m.id }}"><button class="small">외부 AI로 번역 붙이기</button></form>
-        {% endif %}
-        {% if m.mine and m.other_side and m.other_side != m.text %}<p class="orig">고객에게 보인 번역: {{ m.other_side }}</p>{% endif %}
-        {% if m.docs and m.kind != 'upload' %}<p class="req-docs">{{ '서류 요청' if m.kind == 'request' else '안내한 서류' }}:
-          {% for d in m.docs %}<span class="tag {% if d.status == 'rejected' %}warn{% elif d.status in ('submitted','accepted') %}good{% endif %}">{{ d.doc_type }} · {{ {'submitted':'제출','accepted':'확인','rejected':'반려','미제출':'미제출'}.get(d.status, d.status) }}</span> {% endfor %}</p>{% endif %}
-      </div>
-    {% else %}
-      <p class="muted">아직 주고받은 메시지가 없습니다.</p>
-    {% endfor %}
+  <div class="thread" data-poll="{{ url_for('case_thread', case_id=s.case_id) }}">
+{% include "admin/_thread.html" %}
   </div>
+  <p class="muted small">대화창을 열어 두면 새 고객 메시지를 20초마다 자동으로 불러옵니다. <span class="poll-note"></span></p>
   {% if talk_closed %}
     <p class="muted">종료된 사건이라 메시지를 보낼 수 없습니다.</p>
   {% else %}
