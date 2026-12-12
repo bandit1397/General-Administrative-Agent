@@ -149,8 +149,16 @@
     if (r.ok) renderCases(r.json.cases, r.json.notices);
   }
 
+  let lastData = null;   // 마지막으로 그린 내 사건 (자동 불러오기에서 바뀐 것이 있는지 비교)
+  let working = 0;       // 보내는 중·올리는 중에는 자동 불러오기를 쉽니다
+
   function renderCases(cases, notices) {
     const box = $("cases");
+    lastData = JSON.stringify({ cases, notices });
+    // 다시 그려도 쓰던 글과 입력 위치는 그대로 둡니다.
+    const drafts = {};
+    box.querySelectorAll("textarea[data-case]").forEach((t) => { if (t.value) drafts[t.dataset.case] = t.value; });
+    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.case : null;
     box.replaceChildren();
     (notices || []).forEach((n) => {
       const div = document.createElement("div");
@@ -199,6 +207,13 @@
       box.appendChild(div);
     });
     box.hidden = false;
+    box.querySelectorAll("textarea[data-case]").forEach((t) => {
+      if (drafts[t.dataset.case]) t.value = drafts[t.dataset.case];
+      if (focused && t.dataset.case === focused) {
+        t.focus();
+        t.setSelectionRange(t.value.length, t.value.length);
+      }
+    });
   }
 
   function renderTalk(c) {
@@ -242,15 +257,21 @@
       ta.maxLength = 2000;
       ta.required = true;
       ta.placeholder = S.talk_ph;
+      ta.dataset.case = String(c.case_id);
       const btn = document.createElement("button");
       btn.textContent = S.talk_send;
       form.append(ta, btn);
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         btn.disabled = true;
+        working++;
         const r = await api("/api/messages", { case_id: c.case_id, text: ta.value });
+        working--;
         btn.disabled = false;
-        if (r.ok) renderCases(r.json.cases, r.json.notices);
+        if (r.ok) {
+          ta.value = "";
+          renderCases(r.json.cases, r.json.notices);
+        }
         else alertBox(r.json.error || S.err_message, form);
       });
       wrap.appendChild(form);
@@ -351,6 +372,7 @@
     fd.append("doc_type", docType);
     fd.append("file", file);
     label.classList.add("busy");
+    working++;
     try {
       const res = await fetch("/api/upload", { method: "POST", headers: { "X-Requested-With": "fetch" }, body: fd });
       let json = {};
@@ -364,6 +386,7 @@
     } catch (e) {
       alertBox(S.err_generic, row);
     } finally {
+      working--;
       label.classList.remove("busy");
       input.value = "";
     }
@@ -379,4 +402,22 @@
   }
 
   if (!$("logout").hidden) showCases();
+
+  // 내 사건·대화: 로그인해 있으면 20초마다 새 메시지를 불러옵니다(창이 보일 때만, 바뀐 것이 있을 때만 다시 그림).
+  async function pollCases() {
+    if (document.hidden || working || $("logout").hidden || $("cases").hidden) return;
+    let r;
+    try { r = await api("/api/my-cases"); } catch (e) { return; }
+    if (r.status === 401) {          // 로그인이 풀림
+      setLoggedIn(false);
+      $("cases").hidden = true;
+      return;
+    }
+    if (!r.ok || working) return;
+    if (JSON.stringify({ cases: r.json.cases, notices: r.json.notices }) !== lastData) {
+      renderCases(r.json.cases, r.json.notices);
+    }
+  }
+  setInterval(pollCases, 20000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pollCases(); });
 }
