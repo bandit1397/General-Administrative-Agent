@@ -145,3 +145,7 @@ label.wide { display: grid; }
 .manual .prompt { font: 13px/1.5 Consolas, "Malgun Gothic", monospace; background: #f7f9fc; }
 .manual-row { align-items: center; margin-top: 6px; }
 button.small { font-size: 12px; padding: 2px 8px; }
+.msg.tool { background: #f3f4f6; font-size: 13px; }
+.msg.tool details summary { cursor: pointer; }
+.msg.tight { white-space: normal; }
+.msg.tight .pre { white-space: pre-wrap; }

@@ -1,0 +1,63 @@
+{% extends "admin/base.html" %}
+{% block title %}AI 직원 (외부 AI){% endblock %}
+{% block body %}
+<h1>AI 직원 <span class="tag">외부 AI 수동 모드</span></h1>
+<p class="muted">claude.ai·ChatGPT 대화창으로 AI 직원 업무를 합니다(API 요금 없음).
+  ① 메시지를 쓰고 ② '보낼 글 복사' → 외부 AI에 붙여 넣기 ③ 답을 붙여 넣기 ④ AI가 도구를 요청하면 확인하고 '실행' → 결과를 다시 복사해 보냅니다.
+  도구는 AI 권한으로 실행되므로 수임 승인·입금 확인은 할 수 없습니다. 여권번호 등은 가려서 넣습니다.</p>
+
+<section class="card chat">
+  {% for e in ms.entries %}
+    {% if e.kind == 'admin' %}
+      <div class="msg me tight"><div class="pre">{{ e.text }}</div></div>
+    {% elif e.kind == 'ai' %}
+      <div class="msg ai tight">
+        {% if e.text %}<div class="pre">{{ e.text }}</div>{% endif %}
+        {% if e.calls %}<p class="small muted">요청한 도구: {% for c in e.calls %}<code>{{ c.name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+        {% for w in e.warnings %}<p class="warn-text small">⚠ {{ w }}</p>{% endfor %}
+      </div>
+    {% else %}
+      <div class="msg tool small tight">
+        {% for it in e['items'] %}
+          <details><summary>{{ '✖' if it.error else '✔' }} 도구 결과: {{ it.name }}</summary><div class="pre small">{{ it.text }}</div></details>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% else %}<p class="muted">대화가 없습니다.</p>{% endfor %}
+  <span id="end"></span>
+</section>
+
+<section class="card notice manual" id="manual">
+  {% if ms.pending %}
+    <h2>실행할 도구 {{ ms.pending|length }}개</h2>
+    <p class="small">외부 AI가 요청한 도구입니다. 내용을 확인하고 실행하세요. 사건 등록·상담 정보 저장·견적·승인 요청은 실제로 기록됩니다.</p>
+    <ul>{% for c in ms.pending %}<li><code>{{ c.name }}</code> <span class="small muted">{{ c.input|tojson }}</span></li>{% endfor %}</ul>
+    <div class="row">
+      <form method="post">{{ token() }}<input type="hidden" name="action" value="run"><button class="primary">실행</button></form>
+      <form method="post">{{ token() }}<input type="hidden" name="action" value="skip"><button>실행하지 않음</button></form>
+    </div>
+  {% elif unsent %}
+    <h2>외부 AI에 보낼 글</h2>
+    <div class="row">
+      <button type="button" class="copy primary" data-target="staff-prompt">{{ '보낼 글 복사' if full_prompt else '프롬프트 복사 (새 대화창에 붙여 넣기)' }}</button>
+      <span class="muted small">{% if full_prompt %}같은 외부 대화창에 이어서 붙여 넣으세요.{% else %}지시문·도구 목록·메시지가 함께 들어 있습니다.{% endif %}</span>
+    </div>
+    <textarea id="staff-prompt" class="prompt" rows="8" readonly>{{ prompt }}</textarea>
+    {% if full_prompt %}
+      <details><summary class="small">외부 대화창을 새로 열었으면: 전체 대화 복사</summary>
+        <button type="button" class="copy" data-target="staff-full">전체 대화 복사</button>
+        <textarea id="staff-full" class="prompt" rows="6" readonly>{{ full_prompt }}</textarea></details>
+    {% endif %}
+    <form method="post">{{ token() }}<input type="hidden" name="action" value="paste">
+      <label>외부 AI의 답 붙여넣기 (도구 블록까지 전부)
+        <textarea name="result" rows="8" maxlength="30000" required></textarea></label>
+      <button class="primary">붙여넣기</button></form>
+  {% else %}
+    <h2>행정사 메시지</h2>
+    <form method="post">{{ token() }}<input type="hidden" name="action" value="say">
+      <textarea name="message" rows="5" maxlength="6000" required autofocus placeholder="예: 베트남 유학생, D-2-2, 3학년, TOPIK 4급… 시간제취업 허가 수임 희망. 개인정보 동의서 받음.">{{ prefill }}</textarea>
+      <button class="primary">보낼 글 만들기</button></form>
+  {% endif %}
+  <form method="post" class="inline">{{ token() }}<input type="hidden" name="action" value="reset"><button>새 대화</button></form>
+</section>
+{% endblock %}

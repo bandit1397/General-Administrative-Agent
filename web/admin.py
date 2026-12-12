@@ -19,7 +19,9 @@ from typing import Callable
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
+from agent import manual_staff
 from agent.core import Assistant
+from agent.prompts import STAFF_SYSTEM
 from agent.llm import LLM
 from db.database import DEFAULT_DB_PATH, connect, from_json, now
 from security import audit_log
@@ -755,11 +757,23 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             bots.popitem(last=False)
         return entry
 
+    def staff_prefill() -> str:
+        try:
+            row = case_tool.load(g.conn, int(request.args["case"]))
+        except (KeyError, ValueError, case_tool.NotFound):
+            return ""
+        return (f"사건 ID {row['id']} ({row['request_no']}, {row['service_code']})를 검토해 주세요."
+                " 신청 내용과 이전 대화는 get_case_detail 로 확인하고, 새 사건은 만들지 마세요.\n"
+                "상담에서 확인한 내용: ")
+
     @app.route("/assistant", methods=["GET", "POST"])
     @login_required
     def assistant():
         entry = my_bot()
         llm = get_llm()
+        staff_system = prompts.get("staff", STAFF_SYSTEM)
+        if manual_ai.enabled(llm):
+            return assistant_manual(entry, staff_system)
         prefill = ""
         if request.method == "POST":
             if request.form.get("reset"):
@@ -768,7 +782,7 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
             text = request.form.get("message", "").strip()[:6000]
             if text and llm is not None:
                 if entry["bot"] is None:
-                    entry["bot"] = Assistant(g.conn, llm)
+                    entry["bot"] = Assistant(g.conn, llm, system=staff_system)
                 bot = entry["bot"]
                 bot.conn = g.conn
                 try:
@@ -783,15 +797,43 @@ def create_admin_app(db_path: str | None = None, password_hash: str | None = Non
                     flash(f"AI 호출에 실패했습니다 ({type(e).__name__}). 대화를 새로 시작합니다.", "error")
                 return redirect(url_for("assistant") + "#end")
         elif request.args.get("case"):
-            try:
-                row = case_tool.load(g.conn, int(request.args["case"]))
-                prefill = (f"사건 ID {row['id']} ({row['request_no']}, {row['service_code']})를 검토해 주세요."
-                           " 신청 내용과 이전 대화는 get_case_detail 로 확인하고, 새 사건은 만들지 마세요.\n"
-                           "상담에서 확인한 내용: ")
-            except (ValueError, case_tool.NotFound):
-                pass
+            prefill = staff_prefill()
         return render_template("admin/assistant.html", log=entry["log"], ai_ready=llm is not None,
                                ai_error=llm_state["error"], prefill=prefill)
+
+    def assistant_manual(entry: dict, staff_system: str):
+        """AI 직원 수동 모드: 프롬프트 복사 → 외부 AI 답 붙여넣기 → 도구 실행(행정사 확인) → 결과 복사."""
+        ms = entry.get("manual")
+        if ms is None:
+            ms = entry["manual"] = manual_staff.Session()
+        if request.method == "POST":
+            action = request.form.get("action", "")
+            try:
+                if action == "reset":
+                    entry["manual"] = manual_staff.Session()
+                elif action == "say":
+                    ms.say(request.form.get("message", ""))
+                elif action == "paste":
+                    e = ms.paste(request.form.get("result", ""))
+                    audit_log.record(g.conn, admin, "manual.staff_paste", "assistant",
+                                     {"calls": [c["name"] for c in e["calls"]], "warnings": len(e["warnings"])})
+                    g.conn.commit()
+                elif action == "run":
+                    ms.run(g.conn)
+                    flash("도구를 실행했습니다. 결과를 복사해 외부 AI에 보내세요.", "ok")
+                elif action == "skip":
+                    ms.skip()
+                else:
+                    abort(400)
+            except ValueError as e:
+                flash(str(e), "error")
+            return redirect(url_for("assistant") + "#manual")
+        unsent = ms.unsent()
+        return render_template(
+            "admin/assistant_manual.html", ms=ms, unsent=bool(unsent),
+            prompt=ms.prompt(staff_system) if unsent else "",
+            full_prompt=ms.prompt(staff_system, full=True) if ms.sent_upto and unsent else "",
+            prefill=staff_prefill() if request.args.get("case") else "")
 
     # ── 감사 로그 ─────────────────────────────────────────────────────
     @app.get("/audit")
